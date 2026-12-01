@@ -126,6 +126,7 @@ async function run() {
       "Tipi i Produktit": r.product_type || "",
       Fuqia: r.power || "",
       Karakteristika: r.product_trait || "",
+      "Pult / Aksesor": r.is_accessory ? "PO" : "JO",
       "Shfaqet në Web": r.is_visible === false ? "JO" : "PO",
       "Çmimi (Lek)": Number(r.price || 0),
       "Çmimi i Vjetër (Lek)": Number(r.old_price || 0),
@@ -173,9 +174,12 @@ async function run() {
     };
   };
 
-  const allMapped = rows.map(formatRow);
+  const allMapped = rows.filter((r) => !r.is_accessory).map(formatRow);
   const visibleMapped = rows
-    .filter((r) => r.is_visible !== false)
+    .filter((r) => !r.is_accessory && r.is_visible !== false)
+    .map(formatRow);
+  const accessoriesMapped = rows
+    .filter((r) => Boolean(r.is_accessory))
     .map(formatRow);
 
   const wb = XLSX.utils.book_new();
@@ -192,6 +196,13 @@ async function run() {
     wsVisible,
     `Shfaqen ne Web (${visibleMapped.length})`,
   );
+  if (accessoriesMapped.length > 0) {
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(accessoriesMapped),
+      `Pulte & Aksesore (${accessoriesMapped.length})`,
+    );
+  }
 
   XLSX.writeFile(wb, outPath);
   console.log(

@@ -790,10 +790,17 @@ router.get("/web/products", async (req, res, next) => {
   try {
     const params = [];
     const includeHidden = String(req.query.includeHidden || "") === "1";
+    const includeAccessories = String(req.query.includeAccessories || "") === "1";
+    const accessoriesOnly = String(req.query.accessoriesOnly || "") === "1";
     const mirrorMap = includeHidden
       ? new Map()
       : await getMirroredSubcategoryMap();
     const where = ["p.deleted_at is null"];
+    if (accessoriesOnly) {
+      where.push("coalesce(p.is_accessory, false) = true");
+    } else if (!includeAccessories) {
+      where.push("coalesce(p.is_accessory, false) = false");
+    }
     if (!includeHidden) {
       where.push("p.is_visible = true");
     }
@@ -866,7 +873,7 @@ router.get("/web/products/categories", async (_req, res, next) => {
   try {
     const result = await query(
       `${productSelect}
-			 where p.deleted_at is null and p.is_visible = true
+			 where p.deleted_at is null and p.is_visible = true and coalesce(p.is_accessory, false) = false
 			 order by coalesce(sc.name, mc.name, p.category) asc`,
     );
     res.json([
@@ -906,6 +913,9 @@ function ensureWebCategorySchema() {
       "alter table products add column if not exists product_type varchar(150)",
       "alter table products add column if not exists power varchar(100)",
       "alter table products add column if not exists product_trait varchar(150)",
+      "alter table products add column if not exists is_accessory boolean not null default false",
+      "alter table product_images add column if not exists linked_accessory_id bigint",
+      "alter table product_images add column if not exists linked_label varchar(150)",
       "alter table products add column if not exists btu_info_image varchar(500)",
       "alter table products add column if not exists combinations_info_file varchar(500)",
       "alter table products add column if not exists btu_info_shared boolean not null default true",
@@ -946,7 +956,7 @@ router.get("/web/products/category-tree", async (req, res, next) => {
       query(
         `select main_category_id, subcategory_id, count(*)::int as total
 				 from products
-				 where deleted_at is null and is_visible = true
+				 where deleted_at is null and is_visible = true and coalesce(is_accessory, false) = false
 				 group by main_category_id, subcategory_id`,
       ),
       getMirroredSubcategoryMap(),
@@ -1024,17 +1034,28 @@ router.get("/web/products/category-tree", async (req, res, next) => {
   }
 });
 
+async function getProductImagesWithLinks(productId) {
+  const res = await query(
+    `select pi.id, pi.image_path, pi.is_main, pi.position, pi.image_path as image,
+            pi.linked_accessory_id, pi.linked_label,
+            lp.name as linked_accessory_name
+     from product_images pi
+     left join products lp on lp.id = pi.linked_accessory_id and lp.deleted_at is null
+     where pi.product_id = $1
+     order by pi.position asc, pi.id asc`,
+    [productId],
+  );
+  return res.rows;
+}
+
 router.get("/web/products/:id", async (req, res, next) => {
   try {
     const productId = Number(req.params.id) || req.params.id;
-    const [base, images, prices, options, features] = await Promise.all([
+    const [base, imagesRows, prices, options, features] = await Promise.all([
       query(`${productSelect} where p.id = $1 and p.deleted_at is null`, [
         productId,
       ]),
-      query(
-        "select id, image_path, is_main, position, image_path as image from product_images where product_id = $1 order by position asc, id asc",
-        [productId],
-      ),
+      getProductImagesWithLinks(productId),
       query(
         "select pp.usergroup_id, pp.lower_limit, pp.price, ug.name as usergroup_name from product_prices pp left join user_groups ug on ug.id = pp.usergroup_id where pp.product_id = $1 order by pp.lower_limit asc",
         [productId],
@@ -1049,8 +1070,8 @@ router.get("/web/products/:id", async (req, res, next) => {
       ),
     ]);
     if (!base.rows[0]) throw notFound();
-    const productImages = images.rows.length
-      ? images.rows
+    const productImages = imagesRows.length
+      ? imagesRows
       : base.rows[0].display_image
         ? [
             {
@@ -1336,14 +1357,15 @@ router.post(
         req.body.features_shared !== undefined
           ? bool(req.body.features_shared)
           : true;
+      const isAccessory = bool(req.body.is_accessory);
       const result = await query(
         `insert into products
-			 (product_code, sku, name, category, product_type, power, product_trait, btu_info_image, combinations_info_file,
+			 (product_code, sku, name, category, product_type, power, product_trait, is_accessory, btu_info_image, combinations_info_file,
 			  btu_info_shared, combinations_info_shared, documents_shared, features_shared,
 			  description, short_description, specs, features,
 			  strong_points, documents, certifications, price_range,
 			  is_featured, is_visible, image, main_image, price, list_price, old_price, amount, stock, tracking, exceptions_type)
-			 values ($1, $2, $3, $4, $5, $6, $29, $7, $8, $25, $26, $27, $28, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20, $21, $21, $22::numeric, $22::int, $23, $24)
+			 values ($1, $2, $3, $4, $5, $6, $29, $30, $7, $8, $25, $26, $27, $28, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20, $21, $21, $22::numeric, $22::int, $23, $24)
 			 returning id`,
         [
           req.body.product_code || null,
@@ -1375,6 +1397,7 @@ router.post(
           documentsShared,
           featuresShared,
           String(req.body.product_trait || "").trim() || null,
+          isAccessory,
         ],
       );
       if (req.body.category)
@@ -1456,6 +1479,10 @@ router.put(
         product_trait:
           req.body.product_trait !== undefined
             ? String(req.body.product_trait || "").trim() || null
+            : undefined,
+        is_accessory:
+          req.body.is_accessory !== undefined
+            ? bool(req.body.is_accessory)
             : undefined,
         description: req.body.description || null,
         short_description:
@@ -1577,18 +1604,15 @@ router.delete("/web/products/:id", ...adminOnly, async (req, res, next) => {
 router.get("/web/products/:id/images", async (req, res, next) => {
   try {
     const productId = Number(req.params.id);
-    const [prodRes, imagesRes] = await Promise.all([
+    const [prodRes, imagesRows] = await Promise.all([
       query(
         "select id, image, main_image from products where id = $1 and deleted_at is null",
         [productId],
       ),
-      query(
-        "select id, image_path, is_main, position, image_path as image from product_images where product_id = $1 order by position asc, id asc",
-        [productId],
-      ),
+      getProductImagesWithLinks(productId),
     ]);
     if (!prodRes.rows[0]) throw notFound();
-    let images = imagesRes.rows;
+    let images = imagesRows;
     const fallback = prodRes.rows[0].main_image || prodRes.rows[0].image;
     if (!images.length && fallback) {
       images = [
@@ -1598,6 +1622,9 @@ router.get("/web/products/:id/images", async (req, res, next) => {
           image: fallback,
           is_main: true,
           position: 0,
+          linked_accessory_id: null,
+          linked_label: null,
+          linked_accessory_name: null,
         },
       ];
     }
@@ -1606,6 +1633,46 @@ router.get("/web/products/:id/images", async (req, res, next) => {
     next(error);
   }
 });
+
+router.put(
+  "/web/products/:id/images/:imageId/link",
+  ...adminOnly,
+  async (req, res, next) => {
+    try {
+      await ensureWebCategorySchema();
+      const productId = Number(req.params.id);
+      const imageId = req.params.imageId;
+      const linkedAccessoryId = req.body.linked_accessory_id
+        ? Number(req.body.linked_accessory_id)
+        : null;
+      const linkedLabel =
+        String(req.body.linked_label || "").trim().slice(0, 150) || null;
+
+      if (imageId === "main") {
+        throw new HttpError(
+          400,
+          "Ngarkoni imazhin në galeri për ta lidhur me një faqe aksesori",
+        );
+      }
+
+      const found = await query(
+        "select id from product_images where id = $1 and product_id = $2",
+        [imageId, productId],
+      );
+      if (!found.rows[0]) throw notFound();
+
+      await query(
+        "update product_images set linked_accessory_id = $1, linked_label = $2, updated_at = now() where id = $3",
+        [linkedAccessoryId, linkedLabel, imageId],
+      );
+
+      const updated = await getProductImagesWithLinks(productId);
+      res.json({ message: "Image link updated", images: updated });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 
 router.post(
   "/web/products/:id/images",
@@ -2723,6 +2790,7 @@ router.put(
         "combinations_info_shared",
         "documents_shared",
         "features_shared",
+        "is_accessory",
       ]) {
         if (req.body[boolKey] !== undefined) {
           values.push(bool(req.body[boolKey]));
@@ -3207,6 +3275,14 @@ router.post(
             )
               .trim()
               .slice(0, 150) || null;
+          const rawAccessoryVal = getExcelCol(
+            "is_accessory",
+            "Pult / Aksesor",
+            "Aksesor",
+            "Accessory",
+          );
+          const isAccessory =
+            rawAccessoryVal !== "" ? parseBool(rawAccessoryVal, false) : null;
           const shortDesc =
             String(
               row.short_description || row["Përshkrimi i Shkurtër"] || "",
@@ -3306,6 +3382,7 @@ router.post(
                     product_type = coalesce($21, product_type),
                     power = coalesce($22, power),
                     product_trait = coalesce($24, product_trait),
+                    is_accessory = coalesce($25, is_accessory),
                     updated_at = now()
                 where id = $23`,
               [
@@ -3333,6 +3410,7 @@ router.post(
                 powerVal,
                 targetProductId,
                 productTrait,
+                isAccessory,
               ],
             );
 
@@ -3355,8 +3433,8 @@ router.post(
               `insert into products
                 (product_code, model, sku, name, description, short_description, specs,
                  price, list_price, old_price, warranty_years, is_visible, is_featured,
-                 wifi_enabled, heating_cooling, stock, amount, in_store, energy_class, seer, scop, btu, product_type, power, product_trait, tracking, exceptions_type)
-                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int, $16::numeric, $17, $18, $19, $20, $21, $22, $23, $24, 'B', 'A')
+                 wifi_enabled, heating_cooling, stock, amount, in_store, energy_class, seer, scop, btu, product_type, power, product_trait, is_accessory, tracking, exceptions_type)
+                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int, $16::numeric, $17, $18, $19, $20, $21, $22, $23, $24, $25, 'B', 'A')
                 returning id`,
               [
                 code || null,
@@ -3383,6 +3461,7 @@ router.post(
                 productType,
                 powerVal,
                 productTrait,
+                Boolean(isAccessory),
               ],
             );
             const newId = insertRes.rows[0].id;

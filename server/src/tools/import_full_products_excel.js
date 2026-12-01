@@ -216,6 +216,8 @@ async function run() {
       const productType = String(getExcelCol("product_type", "Tipi i Produktit", "Tipi i produktit", "Tipi", "Product Type")).trim().slice(0, 150) || null;
       const powerVal = String(getExcelCol("power", "Fuqia", "Power", "Kapaciteti")).trim().slice(0, 100) || null;
       const productTrait = String(getExcelCol("product_trait", "Karakteristika")).trim().slice(0, 150) || null;
+      const rawAccessoryVal = getExcelCol("is_accessory", "Pult / Aksesor", "Aksesor", "Accessory");
+      const isAccessory = rawAccessoryVal !== "" ? parseBool(rawAccessoryVal, false) : null;
       const shortDesc = String(row.short_description || row["Përshkrimi i Shkurtër"] || "").trim() || null;
       const desc = String(row.description || row["Përshkrimi i Plotë"] || shortDesc || "").trim() || null;
 
@@ -301,6 +303,7 @@ async function run() {
                product_type = coalesce($21, product_type),
                power = coalesce($22, power),
                product_trait = coalesce($24, product_trait),
+               is_accessory = coalesce($25, is_accessory),
                updated_at = now()
            where id = $23`,
           [
@@ -328,6 +331,7 @@ async function run() {
             powerVal,
             targetId,
             productTrait,
+            isAccessory,
           ],
         );
         if (catPath) {
@@ -344,8 +348,8 @@ async function run() {
           `insert into products
            (product_code, model, sku, name, description, short_description, specs,
             price, list_price, old_price, warranty_years, is_visible, is_featured,
-            wifi_enabled, heating_cooling, stock, in_store, energy_class, seer, scop, btu, product_type, power, product_trait, tracking, exceptions_type)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, 'B', 'A')
+            wifi_enabled, heating_cooling, stock, in_store, energy_class, seer, scop, btu, product_type, power, product_trait, is_accessory, tracking, exceptions_type)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, 'B', 'A')
            returning id`,
           [
             code || null,
@@ -372,6 +376,7 @@ async function run() {
             productType,
             powerVal,
             productTrait,
+            Boolean(isAccessory),
           ],
         );
         if (catPath && insertRes.rows[0]?.id) {
