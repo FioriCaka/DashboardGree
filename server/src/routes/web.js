@@ -19,6 +19,32 @@ const uploadsRoot = path.join(__dirname, "..", "..", config.uploadDir);
 const router = Router();
 const adminOnly = [authRequired, requireRoles("admin", "menaxher")];
 
+// Short in-memory cache for read-heavy endpoints (/settings, /category-tree),
+// automatically invalidated on any mutating request (POST/PUT/DELETE/PATCH).
+const webMemoryCache = new Map();
+const WEB_CACHE_TTL_MS = 60_000;
+
+function getWebCache(key) {
+  const entry = webMemoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    webMemoryCache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+function setWebCache(key, data, ttlMs = WEB_CACHE_TTL_MS) {
+  webMemoryCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+router.use((req, _res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+    webMemoryCache.clear();
+  }
+  next();
+});
+
 const upload = multer({
   storage: multer.diskStorage({
     destination: async (_req, _file, cb) => {
@@ -530,6 +556,34 @@ async function syncExistingSubcategorySections() {
   }
 }
 
+const productListSelect = `
+	select
+		p.id, p.product_code, p.sku, p.model, p.name, p.category,
+		p.main_category_id, p.subcategory_id,
+		p.product_type, p.power, p.product_trait, p.is_accessory,
+		p.price, p.list_price, p.old_price, p.price_range,
+		p.amount, p.stock, p.in_store, p.btu,
+		p.energy_class, p.seer, p.scop, p.warranty_years,
+		p.wifi_enabled, p.heating_cooling,
+		p.is_featured, p.is_visible, p.sort_order,
+		p.image, p.main_image,
+		p.short_description, p.description, p.specs,
+		p.btu_info_image, p.combinations_info_file,
+		p.btu_info_shared, p.combinations_info_shared,
+		p.created_at, p.updated_at,
+		mc.name as main_category_name,
+		sc.name as subcategory_name,
+		coalesce(
+			(select pi.image_path from product_images pi where pi.product_id = p.id and pi.is_main = true limit 1),
+			(select pi.image_path from product_images pi where pi.product_id = p.id order by pi.position, pi.id limit 1),
+			p.main_image,
+			p.image
+		) as display_image
+	from products p
+	left join subcategories sc on sc.id = p.subcategory_id
+	left join main_categories mc on mc.id = coalesce(p.main_category_id, sc.main_category_id)
+`;
+
 const productSelect = `
 	select p.*,
 		mc.name as main_category_name,
@@ -819,8 +873,9 @@ router.get("/web/products", async (req, res, next) => {
         where.push("p.subcategory_id = any($" + params.length + "::bigint[])");
       }
     }
+    const selectClause = includeHidden ? productSelect : productListSelect;
     const result = await query(
-      `${productSelect}
+      `${selectClause}
 			 where ${where.join(" and ")}
 			 order by p.sort_order asc, p.created_at desc`,
       params,
@@ -926,6 +981,9 @@ function ensureWebCategorySchema() {
       "select setval(pg_get_serial_sequence('product_images', 'id'), greatest(coalesce((select max(id) from product_images), 1), 1), (select count(*) > 0 from product_images))",
       "select setval(pg_get_serial_sequence('main_categories', 'id'), greatest(coalesce((select max(id) from main_categories), 1), 1), (select count(*) > 0 from main_categories))",
       "select setval(pg_get_serial_sequence('subcategories', 'id'), greatest(coalesce((select max(id) from subcategories), 1), 1), (select count(*) > 0 from subcategories))",
+      "create index if not exists idx_products_subcat_visible on products (subcategory_id, deleted_at, is_visible)",
+      "create index if not exists idx_products_maincat_visible on products (main_category_id, deleted_at, is_visible)",
+      "create index if not exists idx_product_images_prod_main_pos on product_images (product_id, is_main, position, id)",
     ];
     categorySchemaReadyPromise = (async () => {
       for (const sql of alters) {
@@ -946,6 +1004,9 @@ router.get("/web/products/category-tree", async (req, res, next) => {
   try {
     await ensureWebCategorySchema();
     const includeEmpty = String(req.query.includeEmpty || "") === "1";
+    const cacheKey = `category-tree:${includeEmpty ? "1" : "0"}`;
+    const cached = getWebCache(cacheKey);
+    if (cached) return res.json(cached);
     const [mainRows, subRows, countsRows, mirrorMap] = await Promise.all([
       query(
         "select id, name, sort_order, is_special, is_header, is_horizontal, is_stacked, tree_type from main_categories order by sort_order asc, id asc",
@@ -1020,15 +1081,15 @@ router.get("/web/products/category-tree", async (req, res, next) => {
       if (includeEmpty || child.product_count > 0 || child.is_header)
         nodes.get(mainId).children.push(child);
     }
-    res.json(
-      [...nodes.values()].filter(
-        (node) =>
-          includeEmpty ||
-          node.product_count > 0 ||
-          node.children.length ||
-          node.is_header,
-      ),
+    const payload = [...nodes.values()].filter(
+      (node) =>
+        includeEmpty ||
+        node.product_count > 0 ||
+        node.children.length ||
+        node.is_header,
     );
+    setWebCache(cacheKey, payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -2441,12 +2502,14 @@ async function upsertSetting(key, value) {
 
 router.get("/settings", async (_req, res, next) => {
   try {
+    const cached = getWebCache("settings");
+    if (cached) return res.json(cached);
     const result = await query("select * from settings");
-    res.json(
-      Object.fromEntries(
-        result.rows.map((row) => [row.setting_key, row.setting_value]),
-      ),
+    const payload = Object.fromEntries(
+      result.rows.map((row) => [row.setting_key, row.setting_value]),
     );
+    setWebCache("settings", payload);
+    res.json(payload);
   } catch (error) {
     next(error);
   }
