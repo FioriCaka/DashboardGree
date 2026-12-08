@@ -39,7 +39,11 @@ function setWebCache(key, data, ttlMs = WEB_CACHE_TTL_MS) {
 }
 
 router.use((req, _res, next) => {
-  if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") {
+  if (
+    req.method !== "GET" &&
+    req.method !== "HEAD" &&
+    req.method !== "OPTIONS"
+  ) {
     webMemoryCache.clear();
   }
   next();
@@ -158,7 +162,9 @@ function parseCategoryNameAndId(rawName) {
     .trim()
     .replace(/\s+/g, " ");
   if (!normalized) return { name: "", id: null };
-  const idMatch = normalized.match(/^(.*?)\(\s*(?:id\s*[:#-]?\s*)?(\d+)\s*\)$/i);
+  const idMatch = normalized.match(
+    /^(.*?)\(\s*(?:id\s*[:#-]?\s*)?(\d+)\s*\)$/i,
+  );
   if (idMatch) {
     const parsedId = Number(idMatch[2]);
     const cleanName = String(idMatch[1] || "")
@@ -778,37 +784,49 @@ router.post(
 const MIRRORED_MAIN_CATEGORY_PAIRS = [["MINI VRF", "MINI VRF GMV5"]];
 
 async function getMirroredSubcategoryMap() {
-  const [mainRes, subRes] = await Promise.all([
+  const [mainRes, subRes, customMirrorsRes] = await Promise.all([
     query("select id, name from main_categories"),
     query("select id, name, main_category_id from subcategories"),
+    query(
+      "select source_subcategory_id, target_subcategory_id, bidirectional from subcategory_mirrors",
+    ).catch(() => ({ rows: [] })),
   ]);
   const mainByNorm = new Map();
+  const mainById = new Map();
   for (const m of mainRes.rows) {
+    const entry = {
+      id: Number(m.id),
+      name: m.name,
+    };
+    mainById.set(entry.id, entry);
     mainByNorm.set(
       String(m.name || "")
         .trim()
         .toUpperCase(),
-      {
-        id: Number(m.id),
-        name: m.name,
-      },
+      entry,
     );
   }
   const subsByMainId = new Map();
+  const subById = new Map();
   for (const s of subRes.rows) {
     const mid = Number(s.main_category_id);
-    if (!subsByMainId.has(mid)) subsByMainId.set(mid, []);
-    subsByMainId.get(mid).push({
+    const subEntry = {
       id: Number(s.id),
       name: s.name,
+      mainId: mid,
+      mainName: mainById.get(mid)?.name || "",
       norm: String(s.name || "")
         .trim()
         .toLowerCase(),
-    });
+    };
+    subById.set(subEntry.id, subEntry);
+    if (!subsByMainId.has(mid)) subsByMainId.set(mid, []);
+    subsByMainId.get(mid).push(subEntry);
   }
 
   const mirrorMap = new Map();
   const addLink = (fromSubId, target) => {
+    if (!fromSubId || !target?.subId || fromSubId === target.subId) return;
     if (!mirrorMap.has(fromSubId)) mirrorMap.set(fromSubId, []);
     const list = mirrorMap.get(fromSubId);
     if (!list.some((x) => x.subId === target.subId)) list.push(target);
@@ -837,6 +855,26 @@ async function getMirroredSubcategoryMap() {
       });
     }
   }
+
+  for (const rule of customMirrorsRes.rows || []) {
+    const src = subById.get(Number(rule.source_subcategory_id));
+    const dst = subById.get(Number(rule.target_subcategory_id));
+    if (!src || !dst) continue;
+    addLink(src.id, {
+      subId: dst.id,
+      subName: dst.name,
+      mainId: dst.mainId,
+      mainName: dst.mainName,
+    });
+    if (rule.bidirectional !== false) {
+      addLink(dst.id, {
+        subId: src.id,
+        subName: src.name,
+        mainId: src.mainId,
+        mainName: src.mainName,
+      });
+    }
+  }
   return mirrorMap;
 }
 
@@ -844,7 +882,8 @@ router.get("/web/products", async (req, res, next) => {
   try {
     const params = [];
     const includeHidden = String(req.query.includeHidden || "") === "1";
-    const includeAccessories = String(req.query.includeAccessories || "") === "1";
+    const includeAccessories =
+      String(req.query.includeAccessories || "") === "1";
     const accessoriesOnly = String(req.query.accessoriesOnly || "") === "1";
     const mirrorMap = includeHidden
       ? new Map()
@@ -984,6 +1023,14 @@ function ensureWebCategorySchema() {
       "create index if not exists idx_products_subcat_visible on products (subcategory_id, deleted_at, is_visible)",
       "create index if not exists idx_products_maincat_visible on products (main_category_id, deleted_at, is_visible)",
       "create index if not exists idx_product_images_prod_main_pos on product_images (product_id, is_main, position, id)",
+      `create table if not exists subcategory_mirrors (
+        id serial primary key,
+        source_subcategory_id bigint not null,
+        target_subcategory_id bigint not null,
+        bidirectional boolean not null default true,
+        created_at timestamptz not null default now(),
+        unique (source_subcategory_id, target_subcategory_id)
+      )`,
     ];
     categorySchemaReadyPromise = (async () => {
       for (const sql of alters) {
@@ -999,6 +1046,95 @@ function ensureWebCategorySchema() {
   return categorySchemaReadyPromise;
 }
 ensureWebCategorySchema();
+
+router.get(
+  "/web/subcategories/mirrors",
+  ...adminOnly,
+  async (_req, res, next) => {
+    try {
+      await ensureWebCategorySchema();
+      const result = await query(
+        `select sm.id,
+              sm.source_subcategory_id,
+              sm.target_subcategory_id,
+              sm.bidirectional,
+              s1.name as source_subcategory_name,
+              m1.name as source_main_category_name,
+              s2.name as target_subcategory_name,
+              m2.name as target_main_category_name
+       from subcategory_mirrors sm
+       join subcategories s1 on s1.id = sm.source_subcategory_id
+       join main_categories m1 on m1.id = s1.main_category_id
+       join subcategories s2 on s2.id = sm.target_subcategory_id
+       join main_categories m2 on m2.id = s2.main_category_id
+       order by sm.id desc`,
+      );
+      res.json(result.rows);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.post(
+  "/web/subcategories/mirrors",
+  ...adminOnly,
+  async (req, res, next) => {
+    try {
+      await ensureWebCategorySchema();
+      const sourceId = Number(req.body.source_subcategory_id);
+      const targetId = Number(req.body.target_subcategory_id);
+      const bidirectional =
+        req.body.bidirectional !== undefined
+          ? bool(req.body.bidirectional)
+          : true;
+      if (
+        !Number.isFinite(sourceId) ||
+        !Number.isFinite(targetId) ||
+        sourceId <= 0 ||
+        targetId <= 0
+      ) {
+        throw new HttpError(400, "Zgjidhni të dyja nënkategoritë");
+      }
+      if (sourceId === targetId) {
+        throw new HttpError(
+          400,
+          "Nënkategoria burim dhe destinacion duhet të jenë të ndryshme",
+        );
+      }
+      const result = await query(
+        `insert into subcategory_mirrors (source_subcategory_id, target_subcategory_id, bidirectional)
+       values ($1, $2, $3)
+       on conflict (source_subcategory_id, target_subcategory_id)
+       do update set bidirectional = excluded.bidirectional
+       returning *`,
+        [sourceId, targetId, bidirectional],
+      );
+      res.json({
+        message: "Rregulli i pasqyrimit u ruajt",
+        mirror: result.rows[0],
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+router.delete(
+  "/web/subcategories/mirrors/:id",
+  ...adminOnly,
+  async (req, res, next) => {
+    try {
+      await ensureWebCategorySchema();
+      await query("delete from subcategory_mirrors where id = $1", [
+        Number(req.params.id),
+      ]);
+      res.json({ message: "Rregulli i pasqyrimit u fshi" });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
 
 router.get("/web/products/category-tree", async (req, res, next) => {
   try {
@@ -1707,7 +1843,9 @@ router.put(
         ? Number(req.body.linked_accessory_id)
         : null;
       const linkedLabel =
-        String(req.body.linked_label || "").trim().slice(0, 150) || null;
+        String(req.body.linked_label || "")
+          .trim()
+          .slice(0, 150) || null;
 
       if (imageId === "main") {
         throw new HttpError(
@@ -3296,11 +3434,17 @@ router.post(
           const btu = rawBtu ? parseInt(rawBtu, 10) : null;
           const getExcelCol = (...keys) => {
             for (const k of keys) {
-              if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== "") {
+              if (
+                row[k] !== undefined &&
+                row[k] !== null &&
+                String(row[k]).trim() !== ""
+              ) {
                 return row[k];
               }
             }
-            const normalizedKeys = keys.map((k) => String(k).trim().toLowerCase());
+            const normalizedKeys = keys.map((k) =>
+              String(k).trim().toLowerCase(),
+            );
             for (const [rk, rv] of Object.entries(row)) {
               if (
                 normalizedKeys.includes(String(rk).trim().toLowerCase()) &&
@@ -3327,15 +3471,11 @@ router.post(
               .trim()
               .slice(0, 150) || null;
           const powerVal =
-            String(
-              getExcelCol("power", "Fuqia", "Power", "Kapaciteti"),
-            )
+            String(getExcelCol("power", "Fuqia", "Power", "Kapaciteti"))
               .trim()
               .slice(0, 100) || null;
           const productTrait =
-            String(
-              getExcelCol("product_trait", "Karakteristika"),
-            )
+            String(getExcelCol("product_trait", "Karakteristika"))
               .trim()
               .slice(0, 150) || null;
           const rawAccessoryVal = getExcelCol(
@@ -3371,9 +3511,8 @@ router.post(
             row.category_path_label || row["Shtegu i Plotë"] || "",
           ).trim();
           const fullPathSegments = splitCategoryPath(rawFullPath);
-          const mainHasExplicitId = /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(
-            rawMainCat,
-          );
+          const mainHasExplicitId =
+            /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(rawMainCat);
           const pathMainHasExplicitId =
             fullPathSegments.length > 0 &&
             /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(fullPathSegments[0]);
@@ -3572,12 +3711,15 @@ router.post("/upload", ...adminOnly, upload.single("file"), (req, res) => {
 
 router.get(["/gree-global", "/web/gree-global"], async (_req, res, next) => {
   try {
-    const upstreamRes = await fetch("https://global.gree.com/channels/140.html", {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+    const upstreamRes = await fetch(
+      "https://global.gree.com/channels/140.html",
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        },
       },
-    });
+    );
     let html = await upstreamRes.text();
 
     // Rewrite root-relative src/href/data-image/url(...) to https://global.gree.com/
