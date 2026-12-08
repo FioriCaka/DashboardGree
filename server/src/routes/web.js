@@ -274,7 +274,7 @@ async function assignCategoryPath(productId, rawCategory) {
 async function syncSubcategorySections(productId, sections = {}) {
   try {
     const pRes = await query(
-      "select subcategory_id, category, product_type, btu_info_image, combinations_info_file, documents, btu_info_shared, combinations_info_shared, documents_shared, features_shared from products where id = $1",
+      "select subcategory_id, category, product_type, btu_info_image, combinations_info_file, documents, features, strong_points, btu_info_shared, combinations_info_shared, documents_shared, features_shared, strong_points_shared from products where id = $1",
       [productId],
     );
     if (!pRes.rows.length) return;
@@ -307,10 +307,16 @@ async function syncSubcategorySections(productId, sections = {}) {
       sections.features_shared !== undefined
         ? bool(sections.features_shared)
         : prodRow.features_shared !== false;
+    const spShared =
+      sections.strong_points_shared !== undefined
+        ? bool(sections.strong_points_shared)
+        : prodRow.strong_points_shared !== false;
 
     const btuScope = normalizeScope(sections.btu_info_scope, btuShared);
     const combScope = normalizeScope(sections.combinations_info_scope, combShared);
     const docsScope = normalizeScope(sections.documents_scope, docsShared);
+    const featsScope = normalizeScope(sections.features_scope, featsShared);
+    const spScope = normalizeScope(sections.strong_points_scope, spShared);
 
     const effectiveSections = { ...sections };
     const productTypeSections = {};
@@ -318,9 +324,12 @@ async function syncSubcategorySections(productId, sections = {}) {
     delete effectiveSections.combinations_info_shared;
     delete effectiveSections.documents_shared;
     delete effectiveSections.features_shared;
+    delete effectiveSections.strong_points_shared;
     delete effectiveSections.btu_info_scope;
     delete effectiveSections.combinations_info_scope;
     delete effectiveSections.documents_scope;
+    delete effectiveSections.features_scope;
+    delete effectiveSections.strong_points_scope;
 
     if (btuScope === "subcategory") {
       if (
@@ -413,10 +422,40 @@ async function syncSubcategorySections(productId, sections = {}) {
       delete effectiveSections.documents;
     }
 
-    if (!featsShared) {
+    if (featsScope === "subcategory") {
+      if (effectiveSections.features !== undefined) {
+        effectiveSections.features_shared = true;
+      }
+    } else if (featsScope === "product_type") {
+      const val =
+        effectiveSections.features !== undefined
+          ? effectiveSections.features
+          : prodRow.features;
       delete effectiveSections.features;
-    } else if (effectiveSections.features !== undefined) {
-      effectiveSections.features_shared = true;
+      if (productType && val !== undefined) {
+        productTypeSections.features = val;
+        productTypeSections.features_shared = false;
+      }
+    } else {
+      delete effectiveSections.features;
+    }
+
+    if (spScope === "subcategory") {
+      if (effectiveSections.strong_points !== undefined) {
+        effectiveSections.strong_points_shared = true;
+      }
+    } else if (spScope === "product_type") {
+      const val =
+        effectiveSections.strong_points !== undefined
+          ? effectiveSections.strong_points
+          : prodRow.strong_points;
+      delete effectiveSections.strong_points;
+      if (productType && val !== undefined) {
+        productTypeSections.strong_points = val;
+        productTypeSections.strong_points_shared = false;
+      }
+    } else {
+      delete effectiveSections.strong_points;
     }
 
     const allowedKeys = [
@@ -430,6 +469,7 @@ async function syncSubcategorySections(productId, sections = {}) {
       "combinations_info_shared",
       "documents_shared",
       "features_shared",
+      "strong_points_shared",
     ];
     const sets = [];
     const vals = [];
@@ -555,6 +595,7 @@ async function inheritSubcategorySections(productId) {
     const sharedFlagByKey = {
       features: "features_shared",
       documents: "documents_shared",
+      strong_points: "strong_points_shared",
       btu_info_image: "btu_info_shared",
       combinations_info_file: "combinations_info_shared",
     };
@@ -611,6 +652,7 @@ async function syncExistingSubcategorySections() {
     const sharedFlagByKey = {
       features: "features_shared",
       documents: "documents_shared",
+      strong_points: "strong_points_shared",
       btu_info_image: "btu_info_shared",
       combinations_info_file: "combinations_info_shared",
     };
@@ -691,7 +733,9 @@ const productSelect = `
 		(select count(*)::int from product_images pi where pi.product_id = p.id) as image_count,
 		coalesce(
 			nullif(nullif(p.strong_points, ''), '[]'),
-			(select p2.strong_points from products p2 where p2.subcategory_id = p.subcategory_id and p2.deleted_at is null and p2.strong_points is not null and length(trim(p2.strong_points)) > 4 order by p2.id desc limit 1)
+			case when coalesce(p.strong_points_shared, true) = true then
+				(select p2.strong_points from products p2 where p2.subcategory_id = p.subcategory_id and p2.deleted_at is null and coalesce(p2.strong_points_shared, true) = true and p2.strong_points is not null and length(trim(p2.strong_points)) > 4 order by p2.updated_at desc nulls last, p2.id desc limit 1)
+			else null end
 		) as strong_points,
 		coalesce(
 			nullif(nullif(p.documents, ''), '[]'),
@@ -1101,6 +1145,7 @@ function ensureWebCategorySchema() {
       "alter table products add column if not exists combinations_info_shared boolean not null default true",
       "alter table products add column if not exists documents_shared boolean not null default true",
       "alter table products add column if not exists features_shared boolean not null default true",
+      "alter table products add column if not exists strong_points_shared boolean not null default true",
       "select setval(pg_get_serial_sequence('products', 'id'), greatest(coalesce((select max(id) from products), 1), 1), (select count(*) > 0 from products))",
       "select setval(pg_get_serial_sequence('product_images', 'id'), greatest(coalesce((select max(id) from product_images), 1), 1), (select count(*) > 0 from product_images))",
       "select setval(pg_get_serial_sequence('main_categories', 'id'), greatest(coalesce((select max(id) from main_categories), 1), 1), (select count(*) > 0 from main_categories))",
@@ -1639,15 +1684,19 @@ router.post(
         req.body.features_shared !== undefined
           ? bool(req.body.features_shared)
           : true;
+      const strongPointsShared =
+        req.body.strong_points_shared !== undefined
+          ? bool(req.body.strong_points_shared)
+          : true;
       const isAccessory = bool(req.body.is_accessory);
       const result = await query(
         `insert into products
 			 (product_code, sku, name, category, product_type, power, product_trait, is_accessory, btu_info_image, combinations_info_file,
-			  btu_info_shared, combinations_info_shared, documents_shared, features_shared,
+			  btu_info_shared, combinations_info_shared, documents_shared, features_shared, strong_points_shared,
 			  description, short_description, specs, features,
 			  strong_points, documents, certifications, price_range,
 			  is_featured, is_visible, image, main_image, price, list_price, old_price, amount, stock, tracking, exceptions_type)
-			 values ($1, $2, $3, $4, $5, $6, $29, $30, $7, $8, $25, $26, $27, $28, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20, $21, $21, $22::numeric, $22::int, $23, $24)
+			 values ($1, $2, $3, $4, $5, $6, $29, $30, $7, $8, $25, $26, $27, $28, $31, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20, $21, $21, $22::numeric, $22::int, $23, $24)
 			 returning id`,
         [
           req.body.product_code || null,
@@ -1680,6 +1729,7 @@ router.post(
           featuresShared,
           String(req.body.product_trait || "").trim() || null,
           isAccessory,
+          strongPointsShared,
         ],
       );
       if (req.body.category)
@@ -1708,6 +1758,12 @@ router.post(
           btu_info_scope: req.body.btu_info_scope,
           combinations_info_scope: req.body.combinations_info_scope,
           documents_scope: req.body.documents_scope,
+          features_scope: req.body.features_scope,
+          strong_points_scope: req.body.strong_points_scope,
+          strong_points_shared:
+            req.body.strong_points_shared !== undefined
+              ? bool(req.body.strong_points_shared)
+              : true,
         });
       } else {
         await inheritSubcategorySections(result.rows[0].id);
@@ -1819,6 +1875,10 @@ router.put(
           req.body.features_shared !== undefined
             ? bool(req.body.features_shared)
             : undefined,
+        strong_points_shared:
+          req.body.strong_points_shared !== undefined
+            ? bool(req.body.strong_points_shared)
+            : undefined,
       };
       if (primaryImage) {
         fields.image = primaryImage;
@@ -1868,6 +1928,9 @@ router.put(
         btu_info_scope: req.body.btu_info_scope,
         combinations_info_scope: req.body.combinations_info_scope,
         documents_scope: req.body.documents_scope,
+        features_scope: req.body.features_scope,
+        strong_points_scope: req.body.strong_points_scope,
+        strong_points_shared: fields.strong_points_shared,
       });
 
       res.json({ message: "Product updated" });
@@ -3082,6 +3145,7 @@ router.put(
         "combinations_info_shared",
         "documents_shared",
         "features_shared",
+        "strong_points_shared",
         "is_accessory",
       ]) {
         if (req.body[boolKey] !== undefined) {
