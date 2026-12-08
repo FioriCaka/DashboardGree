@@ -274,13 +274,22 @@ async function assignCategoryPath(productId, rawCategory) {
 async function syncSubcategorySections(productId, sections = {}) {
   try {
     const pRes = await query(
-      "select subcategory_id, category, btu_info_image, combinations_info_file, btu_info_shared, combinations_info_shared, documents_shared, features_shared from products where id = $1",
+      "select subcategory_id, category, product_type, btu_info_image, combinations_info_file, documents, btu_info_shared, combinations_info_shared, documents_shared, features_shared from products where id = $1",
       [productId],
     );
     if (!pRes.rows.length) return;
     const prodRow = pRes.rows[0];
     const subcategoryId = prodRow.subcategory_id;
     const category = prodRow.category;
+    const productType = String(prodRow.product_type || "").trim();
+
+    const normalizeScope = (rawScope, sharedFlag) => {
+      const s = String(rawScope || "").trim().toLowerCase();
+      if (s === "subcategory" || s === "product_type" || s === "product") {
+        return s;
+      }
+      return sharedFlag ? "subcategory" : "product";
+    };
 
     const btuShared =
       sections.btu_info_shared !== undefined
@@ -299,13 +308,21 @@ async function syncSubcategorySections(productId, sections = {}) {
         ? bool(sections.features_shared)
         : prodRow.features_shared !== false;
 
+    const btuScope = normalizeScope(sections.btu_info_scope, btuShared);
+    const combScope = normalizeScope(sections.combinations_info_scope, combShared);
+    const docsScope = normalizeScope(sections.documents_scope, docsShared);
+
     const effectiveSections = { ...sections };
+    const productTypeSections = {};
     delete effectiveSections.btu_info_shared;
     delete effectiveSections.combinations_info_shared;
     delete effectiveSections.documents_shared;
     delete effectiveSections.features_shared;
+    delete effectiveSections.btu_info_scope;
+    delete effectiveSections.combinations_info_scope;
+    delete effectiveSections.documents_scope;
 
-    if (btuShared) {
+    if (btuScope === "subcategory") {
       if (
         effectiveSections.btu_info_image === undefined &&
         prodRow.btu_info_image &&
@@ -316,9 +333,18 @@ async function syncSubcategorySections(productId, sections = {}) {
       if (effectiveSections.btu_info_image !== undefined) {
         effectiveSections.btu_info_shared = true;
       }
+    } else if (btuScope === "product_type") {
+      const val =
+        effectiveSections.btu_info_image !== undefined
+          ? effectiveSections.btu_info_image
+          : prodRow.btu_info_image;
+      delete effectiveSections.btu_info_image;
+      if (productType && val !== undefined) {
+        productTypeSections.btu_info_image = val;
+        productTypeSections.btu_info_shared = false;
+      }
     } else {
       delete effectiveSections.btu_info_image;
-      // If user unchecked sharing on an existing file without uploading a new one, unshare it from siblings that had the same file
       if (
         sections.btu_info_shared !== undefined &&
         prodRow.btu_info_image &&
@@ -332,7 +358,7 @@ async function syncSubcategorySections(productId, sections = {}) {
       }
     }
 
-    if (combShared) {
+    if (combScope === "subcategory") {
       if (
         effectiveSections.combinations_info_file === undefined &&
         prodRow.combinations_info_file &&
@@ -343,6 +369,16 @@ async function syncSubcategorySections(productId, sections = {}) {
       }
       if (effectiveSections.combinations_info_file !== undefined) {
         effectiveSections.combinations_info_shared = true;
+      }
+    } else if (combScope === "product_type") {
+      const val =
+        effectiveSections.combinations_info_file !== undefined
+          ? effectiveSections.combinations_info_file
+          : prodRow.combinations_info_file;
+      delete effectiveSections.combinations_info_file;
+      if (productType && val !== undefined) {
+        productTypeSections.combinations_info_file = val;
+        productTypeSections.combinations_info_shared = false;
       }
     } else {
       delete effectiveSections.combinations_info_file;
@@ -359,10 +395,22 @@ async function syncSubcategorySections(productId, sections = {}) {
       }
     }
 
-    if (!docsShared) {
+    if (docsScope === "subcategory") {
+      if (effectiveSections.documents !== undefined) {
+        effectiveSections.documents_shared = true;
+      }
+    } else if (docsScope === "product_type") {
+      const val =
+        effectiveSections.documents !== undefined
+          ? effectiveSections.documents
+          : prodRow.documents;
       delete effectiveSections.documents;
-    } else if (effectiveSections.documents !== undefined) {
-      effectiveSections.documents_shared = true;
+      if (productType && val !== undefined) {
+        productTypeSections.documents = val;
+        productTypeSections.documents_shared = false;
+      }
+    } else {
+      delete effectiveSections.documents;
     }
 
     if (!featsShared) {
@@ -416,6 +464,43 @@ async function syncSubcategorySections(productId, sections = {}) {
           `update products set ${sets.join(", ")}, updated_at = now()
            where category = $${vals.length - 1} and id != $${vals.length} and deleted_at is null`,
           vals,
+        );
+      }
+    }
+
+    // Propagate product-type-scoped file updates to siblings sharing the same product_type
+    const ptSets = [];
+    const ptVals = [];
+    for (const [key, val] of Object.entries(productTypeSections)) {
+      ptVals.push(
+        typeof val === "boolean" || typeof val === "string"
+          ? val
+          : val === null
+            ? null
+            : JSON.stringify(val),
+      );
+      ptSets.push(`${key} = $${ptVals.length}`);
+    }
+    if (ptSets.length && productType) {
+      if (subcategoryId) {
+        ptVals.push(subcategoryId, productType, productId);
+        await query(
+          `update products set ${ptSets.join(", ")}, updated_at = now()
+           where subcategory_id = $${ptVals.length - 2}
+             and lower(trim(coalesce(product_type, ''))) = lower(trim($${ptVals.length - 1}))
+             and id != $${ptVals.length}
+             and deleted_at is null`,
+          ptVals,
+        );
+      } else if (category) {
+        ptVals.push(category, productType, productId);
+        await query(
+          `update products set ${ptSets.join(", ")}, updated_at = now()
+           where category = $${ptVals.length - 2}
+             and lower(trim(coalesce(product_type, ''))) = lower(trim($${ptVals.length - 1}))
+             and id != $${ptVals.length}
+             and deleted_at is null`,
+          ptVals,
         );
       }
     }
@@ -1620,6 +1705,9 @@ router.post(
           combinations_info_shared: combinationsInfoShared,
           documents_shared: documentsShared,
           features_shared: featuresShared,
+          btu_info_scope: req.body.btu_info_scope,
+          combinations_info_scope: req.body.combinations_info_scope,
+          documents_scope: req.body.documents_scope,
         });
       } else {
         await inheritSubcategorySections(result.rows[0].id);
@@ -1777,6 +1865,9 @@ router.put(
         combinations_info_shared: fields.combinations_info_shared,
         documents_shared: fields.documents_shared,
         features_shared: fields.features_shared,
+        btu_info_scope: req.body.btu_info_scope,
+        combinations_info_scope: req.body.combinations_info_scope,
+        documents_scope: req.body.documents_scope,
       });
 
       res.json({ message: "Product updated" });
