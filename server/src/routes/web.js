@@ -3472,13 +3472,421 @@ router.put(
   },
 );
 
+const batchImportJobs = new Map();
+const BATCH_JOB_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+function pruneBatchImportJobs() {
+  const now = Date.now();
+  for (const [id, job] of batchImportJobs.entries()) {
+    if (job.finishedAt && now - job.finishedAt > BATCH_JOB_TTL_MS) {
+      batchImportJobs.delete(id);
+    }
+  }
+}
+
+async function processBatchImportItems(
+  items,
+  { shouldUpdateExisting = true, shouldCreateNew = true, job = null } = {},
+) {
+  let updatedCount = 0;
+  let createdCount = 0;
+  let skippedCount = 0;
+  const errors = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const row = items[i];
+    try {
+      let rawSpecs = row.specs || row["Specifikimet Teknike"] || "";
+      if (rawSpecs) {
+        rawSpecs = String(rawSpecs)
+          .replace(/_x000D_\n/g, "\n")
+          .replace(/_x000D_/g, "\n")
+          .replace(/\r\n/g, "\n")
+          .trim();
+      }
+
+      const parseBool = (val, defaultVal = false) => {
+        if (val === undefined || val === null || val === "")
+          return defaultVal;
+        const str = String(val).trim().toUpperCase();
+        return (
+          str === "PO" || str === "TRUE" || str === "1" || str === "YES"
+        );
+      };
+
+      const parseNum = (val, defaultVal = 0) => {
+        if (val === undefined || val === null || val === "")
+          return defaultVal;
+        const num = Number(String(val).replace(/,/g, "").trim());
+        return Number.isFinite(num) ? num : defaultVal;
+      };
+
+      const rawId =
+        row.id || row.ID ? String(row.id || row.ID).trim() : null;
+      const id = rawId && /^\d+$/.test(rawId) ? rawId : null;
+      const code = String(
+        row.product_code ||
+          row["Kodi i Produktit"] ||
+          row.model ||
+          row["Modeli"] ||
+          "",
+      ).trim();
+      const name = String(row.name || row["Emri"] || "").trim();
+      const model = String(row.model || row["Modeli"] || "").trim();
+      const price = parseNum(row.price || row["Çmimi (Lek)"]);
+      const oldPrice = parseNum(
+        row.old_price || row["Çmimi i Vjetër (Lek)"],
+      );
+      const listPrice = parseNum(
+        row.list_price || row["Çmimi i Listës (Lek)"],
+      );
+      const warrantyYears = parseNum(
+        row.warranty_years || row["Garancia (Vite)"],
+        3,
+      );
+      const isVisible = parseBool(
+        row.is_visible ?? row["Shfaqet në Web"],
+        true,
+      );
+      const isFeatured = parseBool(
+        row.is_featured ?? row["I Veçuar (Featured)"],
+        false,
+      );
+      const wifiEnabled = parseBool(
+        row.wifi_enabled ?? row["Wi-Fi"],
+        false,
+      );
+      const heatingCooling = parseBool(
+        row.heating_cooling ?? row["Ngrohje / Ftohje"],
+        true,
+      );
+      const stock = parseNum(row.stock || row["Stoku"], 0);
+      const inStore = parseNum(row.in_store || row["Në Dyqan"], 0);
+      const energyClass =
+        String(row.energy_class || row["Klasa e Energjisë"] || "")
+          .trim()
+          .slice(0, 50) || null;
+      const seer =
+        String(row.seer || row["SEER"] || "")
+          .trim()
+          .slice(0, 50) || null;
+      const scop =
+        String(row.scop || row["SCOP"] || "")
+          .trim()
+          .slice(0, 50) || null;
+      const rawBtu = String(row.btu || row["BTU"] || "").replace(
+        /[^0-9]/g,
+        "",
+      );
+      const btu = rawBtu ? parseInt(rawBtu, 10) : null;
+      const getExcelCol = (...keys) => {
+        for (const k of keys) {
+          if (
+            row[k] !== undefined &&
+            row[k] !== null &&
+            String(row[k]).trim() !== ""
+          ) {
+            return row[k];
+          }
+        }
+        const normalizedKeys = keys.map((k) =>
+          String(k).trim().toLowerCase(),
+        );
+        for (const [rk, rv] of Object.entries(row)) {
+          if (
+            normalizedKeys.includes(String(rk).trim().toLowerCase()) &&
+            rv !== undefined &&
+            rv !== null &&
+            String(rv).trim() !== ""
+          ) {
+            return rv;
+          }
+        }
+        return "";
+      };
+
+      const productType =
+        String(
+          getExcelCol(
+            "product_type",
+            "Tipi i Produktit",
+            "Tipi i produktit",
+            "Tipi",
+            "Product Type",
+          ),
+        )
+          .trim()
+          .slice(0, 150) || null;
+      const powerVal =
+        String(getExcelCol("power", "Fuqia", "Power", "Kapaciteti"))
+          .trim()
+          .slice(0, 100) || null;
+      const productTrait =
+        String(getExcelCol("product_trait", "Karakteristika"))
+          .trim()
+          .slice(0, 150) || null;
+      const rawAccessoryVal = getExcelCol(
+        "is_accessory",
+        "Pult / Aksesor",
+        "Aksesor",
+        "Accessory",
+      );
+      const isAccessory =
+        rawAccessoryVal !== "" ? parseBool(rawAccessoryVal, false) : null;
+      const shortDesc =
+        String(
+          row.short_description || row["Përshkrimi i Shkurtër"] || "",
+        ).trim() || null;
+      const desc =
+        String(
+          row.description || row["Përshkrimi i Plotë"] || shortDesc || "",
+        ).trim() || null;
+
+      const rawMainCat = String(
+        row.main_category_name ||
+          row["Kategoria Kryesore"] ||
+          row.main_category ||
+          "",
+      ).trim();
+      const rawSubCat = String(
+        row.subcategory_name ||
+          row["Nënkategoria"] ||
+          row.subcategory ||
+          "",
+      ).trim();
+      const rawFullPath = String(
+        row.category_path_label || row["Shtegu i Plotë"] || "",
+      ).trim();
+      const fullPathSegments = splitCategoryPath(rawFullPath);
+      const mainHasExplicitId =
+        /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(rawMainCat);
+      const pathMainHasExplicitId =
+        fullPathSegments.length > 0 &&
+        /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(fullPathSegments[0]);
+      const effectiveMainCat = mainHasExplicitId
+        ? rawMainCat
+        : pathMainHasExplicitId
+          ? fullPathSegments[0]
+          : rawMainCat || fullPathSegments[0] || "";
+      const effectiveSubCat =
+        rawSubCat ||
+        (fullPathSegments.length > 1
+          ? fullPathSegments[fullPathSegments.length - 1]
+          : "");
+      const catPath = String(
+        effectiveMainCat && effectiveSubCat
+          ? `${effectiveMainCat} -> ${effectiveSubCat}`
+          : rawFullPath ||
+              effectiveMainCat ||
+              effectiveSubCat ||
+              row.category ||
+              "",
+      ).trim();
+
+      // Match product by ID or Code
+      let targetProductId = null;
+      if (id) {
+        const check = await query(
+          "select id from products where id = $1 and deleted_at is null",
+          [id],
+        );
+        if (check.rows.length) targetProductId = check.rows[0].id;
+      }
+      if (!targetProductId && code) {
+        const check = await query(
+          "select id from products where (product_code = $1 or model = $1) and deleted_at is null limit 1",
+          [code],
+        );
+        if (check.rows.length) targetProductId = check.rows[0].id;
+      }
+
+      if (targetProductId) {
+        if (!shouldUpdateExisting) {
+          skippedCount++;
+        } else {
+          await query(
+            `update products
+             set name = coalesce(nullif($1, ''), name),
+                 model = coalesce(nullif($2, ''), model),
+                 product_code = coalesce(nullif($3, ''), product_code),
+                 price = $4,
+                 old_price = $5,
+                 list_price = $6,
+                 warranty_years = $7,
+                 is_visible = $8,
+                 is_featured = $9,
+                 wifi_enabled = $10,
+                 heating_cooling = $11,
+                 stock = $12::int,
+                 amount = $12::numeric,
+                 in_store = $13,
+                 energy_class = coalesce($14, energy_class),
+                 seer = coalesce($15, seer),
+                 scop = coalesce($16, scop),
+                 btu = coalesce($17, btu),
+                  short_description = coalesce($18, short_description),
+                  description = coalesce($19, description),
+                  specs = coalesce(nullif($20, ''), specs),
+                  product_type = coalesce($21, product_type),
+                  power = coalesce($22, power),
+                  product_trait = coalesce($24, product_trait),
+                  is_accessory = coalesce($25, is_accessory),
+                  updated_at = now()
+              where id = $23`,
+            [
+              name,
+              model,
+              code,
+              price,
+              oldPrice,
+              listPrice,
+              warrantyYears,
+              isVisible,
+              isFeatured,
+              wifiEnabled,
+              heatingCooling,
+              stock,
+              inStore,
+              energyClass,
+              seer,
+              scop,
+              btu,
+              shortDesc,
+              desc,
+              rawSpecs,
+              productType,
+              powerVal,
+              targetProductId,
+              productTrait,
+              isAccessory,
+            ],
+          );
+
+          if (catPath) {
+            await assignCategoryPath(targetProductId, catPath);
+          }
+
+          updatedCount++;
+        }
+      } else {
+        if (!shouldCreateNew) {
+          skippedCount++;
+        } else if (name) {
+          const uniqueSku = await ensureUniqueSku(
+            code || `WEB-${Date.now()}-${i}`,
+          );
+          const insertRes = await query(
+            `insert into products
+              (product_code, model, sku, name, description, short_description, specs,
+               price, list_price, old_price, warranty_years, is_visible, is_featured,
+               wifi_enabled, heating_cooling, stock, amount, in_store, energy_class, seer, scop, btu, product_type, power, product_trait, is_accessory, tracking, exceptions_type)
+              values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int, $16::numeric, $17, $18, $19, $20, $21, $22, $23, $24, $25, 'B', 'A')
+              returning id`,
+            [
+              code || null,
+              model || null,
+              uniqueSku,
+              name,
+              desc,
+              shortDesc,
+              rawSpecs || null,
+              price,
+              listPrice,
+              oldPrice,
+              warrantyYears,
+              isVisible,
+              isFeatured,
+              wifiEnabled,
+              heatingCooling,
+              stock,
+              inStore,
+              energyClass,
+              seer,
+              scop,
+              btu,
+              productType,
+              powerVal,
+              productTrait,
+              Boolean(isAccessory),
+            ],
+          );
+          const newId = insertRes.rows[0].id;
+          if (catPath) {
+            await assignCategoryPath(newId, catPath);
+          }
+          await inheritSubcategorySections(newId);
+          createdCount++;
+        }
+      }
+    } catch (rowErr) {
+      errors.push({ row: i + 1, error: rowErr.message });
+    }
+
+    if (job) {
+      job.processed = i + 1;
+      job.updatedCount = updatedCount;
+      job.createdCount = createdCount;
+      job.skippedCount = skippedCount;
+      job.errors = errors;
+    }
+  }
+
+  if (job) {
+    job.stage = "syncing";
+  }
+  await syncExistingSubcategorySections();
+  webMemoryCache.clear();
+
+  const message = `Importi përfundoi me sukses: ${updatedCount} produkte u përditësuan, ${createdCount} produkte u shtuan${skippedCount ? `, ${skippedCount} u kapërcyen` : ""}.`;
+  return {
+    message,
+    updatedCount,
+    createdCount,
+    skippedCount,
+    errors,
+  };
+}
+
+router.get(
+  ["/web/products/batch-import/latest", "/products/batch-import/latest"],
+  ...adminOnly,
+  (_req, res) => {
+    pruneBatchImportJobs();
+    let latest = null;
+    for (const job of batchImportJobs.values()) {
+      if (!latest || job.startedAt > latest.startedAt) {
+        latest = job;
+      }
+    }
+    res.json({ job: latest });
+  },
+);
+
+router.get(
+  ["/web/products/batch-import/jobs/:jobId", "/products/batch-import/jobs/:jobId"],
+  ...adminOnly,
+  (req, res) => {
+    pruneBatchImportJobs();
+    const job = batchImportJobs.get(req.params.jobId);
+    if (!job) {
+      return res.status(404).json({ message: "Procesi i importit nuk u gjet." });
+    }
+    res.json(job);
+  },
+);
+
 router.post(
   ["/web/products/batch-import", "/products/batch-import"],
   ...adminOnly,
   async (req, res, next) => {
     try {
       await ensureWebCategorySchema();
-      const { items, updateExisting = true, createNew = true } = req.body;
+      const {
+        items,
+        updateExisting = true,
+        createNew = true,
+        background = false,
+      } = req.body;
       if (!Array.isArray(items) || !items.length) {
         return res
           .status(400)
@@ -3496,352 +3904,57 @@ router.post(
         createNew !== 0 &&
         createNew !== "0";
 
-      let updatedCount = 0;
-      let createdCount = 0;
-      let skippedCount = 0;
-      const errors = [];
+      if (background) {
+        pruneBatchImportJobs();
+        const jobId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const job = {
+          jobId,
+          status: "running",
+          stage: "importing",
+          total: items.length,
+          processed: 0,
+          updatedCount: 0,
+          createdCount: 0,
+          skippedCount: 0,
+          errors: [],
+          message: "",
+          error: null,
+          startedAt: Date.now(),
+          finishedAt: null,
+        };
+        batchImportJobs.set(jobId, job);
 
-      for (let i = 0; i < items.length; i++) {
-        const row = items[i];
-        try {
-          let rawSpecs = row.specs || row["Specifikimet Teknike"] || "";
-          if (rawSpecs) {
-            rawSpecs = String(rawSpecs)
-              .replace(/_x000D_\n/g, "\n")
-              .replace(/_x000D_/g, "\n")
-              .replace(/\r\n/g, "\n")
-              .trim();
+        setImmediate(async () => {
+          try {
+            const result = await processBatchImportItems(items, {
+              shouldUpdateExisting,
+              shouldCreateNew,
+              job,
+            });
+            job.status = "completed";
+            job.stage = "done";
+            job.message = result.message;
+            job.updatedCount = result.updatedCount;
+            job.createdCount = result.createdCount;
+            job.skippedCount = result.skippedCount;
+            job.errors = result.errors;
+            job.finishedAt = Date.now();
+          } catch (err) {
+            job.status = "failed";
+            job.stage = "failed";
+            job.error = err?.message || "Dështoi importimi në sfond.";
+            job.finishedAt = Date.now();
           }
+        });
 
-          const parseBool = (val, defaultVal = false) => {
-            if (val === undefined || val === null || val === "")
-              return defaultVal;
-            const str = String(val).trim().toUpperCase();
-            return (
-              str === "PO" || str === "TRUE" || str === "1" || str === "YES"
-            );
-          };
-
-          const parseNum = (val, defaultVal = 0) => {
-            if (val === undefined || val === null || val === "")
-              return defaultVal;
-            const num = Number(String(val).replace(/,/g, "").trim());
-            return Number.isFinite(num) ? num : defaultVal;
-          };
-
-          const rawId =
-            row.id || row.ID ? String(row.id || row.ID).trim() : null;
-          const id = rawId && /^\d+$/.test(rawId) ? rawId : null;
-          const code = String(
-            row.product_code ||
-              row["Kodi i Produktit"] ||
-              row.model ||
-              row["Modeli"] ||
-              "",
-          ).trim();
-          const name = String(row.name || row["Emri"] || "").trim();
-          const model = String(row.model || row["Modeli"] || "").trim();
-          const price = parseNum(row.price || row["Çmimi (Lek)"]);
-          const oldPrice = parseNum(
-            row.old_price || row["Çmimi i Vjetër (Lek)"],
-          );
-          const listPrice = parseNum(
-            row.list_price || row["Çmimi i Listës (Lek)"],
-          );
-          const warrantyYears = parseNum(
-            row.warranty_years || row["Garancia (Vite)"],
-            3,
-          );
-          const isVisible = parseBool(
-            row.is_visible ?? row["Shfaqet në Web"],
-            true,
-          );
-          const isFeatured = parseBool(
-            row.is_featured ?? row["I Veçuar (Featured)"],
-            false,
-          );
-          const wifiEnabled = parseBool(
-            row.wifi_enabled ?? row["Wi-Fi"],
-            false,
-          );
-          const heatingCooling = parseBool(
-            row.heating_cooling ?? row["Ngrohje / Ftohje"],
-            true,
-          );
-          const stock = parseNum(row.stock || row["Stoku"], 0);
-          const inStore = parseNum(row.in_store || row["Në Dyqan"], 0);
-          const energyClass =
-            String(row.energy_class || row["Klasa e Energjisë"] || "")
-              .trim()
-              .slice(0, 50) || null;
-          const seer =
-            String(row.seer || row["SEER"] || "")
-              .trim()
-              .slice(0, 50) || null;
-          const scop =
-            String(row.scop || row["SCOP"] || "")
-              .trim()
-              .slice(0, 50) || null;
-          const rawBtu = String(row.btu || row["BTU"] || "").replace(
-            /[^0-9]/g,
-            "",
-          );
-          const btu = rawBtu ? parseInt(rawBtu, 10) : null;
-          const getExcelCol = (...keys) => {
-            for (const k of keys) {
-              if (
-                row[k] !== undefined &&
-                row[k] !== null &&
-                String(row[k]).trim() !== ""
-              ) {
-                return row[k];
-              }
-            }
-            const normalizedKeys = keys.map((k) =>
-              String(k).trim().toLowerCase(),
-            );
-            for (const [rk, rv] of Object.entries(row)) {
-              if (
-                normalizedKeys.includes(String(rk).trim().toLowerCase()) &&
-                rv !== undefined &&
-                rv !== null &&
-                String(rv).trim() !== ""
-              ) {
-                return rv;
-              }
-            }
-            return "";
-          };
-
-          const productType =
-            String(
-              getExcelCol(
-                "product_type",
-                "Tipi i Produktit",
-                "Tipi i produktit",
-                "Tipi",
-                "Product Type",
-              ),
-            )
-              .trim()
-              .slice(0, 150) || null;
-          const powerVal =
-            String(getExcelCol("power", "Fuqia", "Power", "Kapaciteti"))
-              .trim()
-              .slice(0, 100) || null;
-          const productTrait =
-            String(getExcelCol("product_trait", "Karakteristika"))
-              .trim()
-              .slice(0, 150) || null;
-          const rawAccessoryVal = getExcelCol(
-            "is_accessory",
-            "Pult / Aksesor",
-            "Aksesor",
-            "Accessory",
-          );
-          const isAccessory =
-            rawAccessoryVal !== "" ? parseBool(rawAccessoryVal, false) : null;
-          const shortDesc =
-            String(
-              row.short_description || row["Përshkrimi i Shkurtër"] || "",
-            ).trim() || null;
-          const desc =
-            String(
-              row.description || row["Përshkrimi i Plotë"] || shortDesc || "",
-            ).trim() || null;
-
-          const rawMainCat = String(
-            row.main_category_name ||
-              row["Kategoria Kryesore"] ||
-              row.main_category ||
-              "",
-          ).trim();
-          const rawSubCat = String(
-            row.subcategory_name ||
-              row["Nënkategoria"] ||
-              row.subcategory ||
-              "",
-          ).trim();
-          const rawFullPath = String(
-            row.category_path_label || row["Shtegu i Plotë"] || "",
-          ).trim();
-          const fullPathSegments = splitCategoryPath(rawFullPath);
-          const mainHasExplicitId =
-            /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(rawMainCat);
-          const pathMainHasExplicitId =
-            fullPathSegments.length > 0 &&
-            /\(\s*(?:id\s*[:#-]?\s*)?\d+\s*\)\s*$/i.test(fullPathSegments[0]);
-          const effectiveMainCat = mainHasExplicitId
-            ? rawMainCat
-            : pathMainHasExplicitId
-              ? fullPathSegments[0]
-              : rawMainCat || fullPathSegments[0] || "";
-          const effectiveSubCat =
-            rawSubCat ||
-            (fullPathSegments.length > 1
-              ? fullPathSegments[fullPathSegments.length - 1]
-              : "");
-          const catPath = String(
-            effectiveMainCat && effectiveSubCat
-              ? `${effectiveMainCat} -> ${effectiveSubCat}`
-              : rawFullPath ||
-                  effectiveMainCat ||
-                  effectiveSubCat ||
-                  row.category ||
-                  "",
-          ).trim();
-
-          // Match product by ID or Code
-          let targetProductId = null;
-          if (id) {
-            const check = await query(
-              "select id from products where id = $1 and deleted_at is null",
-              [id],
-            );
-            if (check.rows.length) targetProductId = check.rows[0].id;
-          }
-          if (!targetProductId && code) {
-            const check = await query(
-              "select id from products where (product_code = $1 or model = $1) and deleted_at is null limit 1",
-              [code],
-            );
-            if (check.rows.length) targetProductId = check.rows[0].id;
-          }
-
-          if (targetProductId) {
-            if (!shouldUpdateExisting) {
-              skippedCount++;
-              continue;
-            }
-            await query(
-              `update products
-               set name = coalesce(nullif($1, ''), name),
-                   model = coalesce(nullif($2, ''), model),
-                   product_code = coalesce(nullif($3, ''), product_code),
-                   price = $4,
-                   old_price = $5,
-                   list_price = $6,
-                   warranty_years = $7,
-                   is_visible = $8,
-                   is_featured = $9,
-                   wifi_enabled = $10,
-                   heating_cooling = $11,
-                   stock = $12::int,
-                   amount = $12::numeric,
-                   in_store = $13,
-                   energy_class = coalesce($14, energy_class),
-                   seer = coalesce($15, seer),
-                   scop = coalesce($16, scop),
-                   btu = coalesce($17, btu),
-                    short_description = coalesce($18, short_description),
-                    description = coalesce($19, description),
-                    specs = coalesce(nullif($20, ''), specs),
-                    product_type = coalesce($21, product_type),
-                    power = coalesce($22, power),
-                    product_trait = coalesce($24, product_trait),
-                    is_accessory = coalesce($25, is_accessory),
-                    updated_at = now()
-                where id = $23`,
-              [
-                name,
-                model,
-                code,
-                price,
-                oldPrice,
-                listPrice,
-                warrantyYears,
-                isVisible,
-                isFeatured,
-                wifiEnabled,
-                heatingCooling,
-                stock,
-                inStore,
-                energyClass,
-                seer,
-                scop,
-                btu,
-                shortDesc,
-                desc,
-                rawSpecs,
-                productType,
-                powerVal,
-                targetProductId,
-                productTrait,
-                isAccessory,
-              ],
-            );
-
-            if (catPath) {
-              await assignCategoryPath(targetProductId, catPath);
-            }
-
-            await syncSubcategorySections(targetProductId, {});
-            updatedCount++;
-          } else {
-            if (!shouldCreateNew) {
-              skippedCount++;
-              continue;
-            }
-            if (!name) continue;
-            const uniqueSku = await ensureUniqueSku(
-              code || `WEB-${Date.now()}-${i}`,
-            );
-            const insertRes = await query(
-              `insert into products
-                (product_code, model, sku, name, description, short_description, specs,
-                 price, list_price, old_price, warranty_years, is_visible, is_featured,
-                 wifi_enabled, heating_cooling, stock, amount, in_store, energy_class, seer, scop, btu, product_type, power, product_trait, is_accessory, tracking, exceptions_type)
-                values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::int, $16::numeric, $17, $18, $19, $20, $21, $22, $23, $24, $25, 'B', 'A')
-                returning id`,
-              [
-                code || null,
-                model || null,
-                uniqueSku,
-                name,
-                desc,
-                shortDesc,
-                rawSpecs || null,
-                price,
-                listPrice,
-                oldPrice,
-                warrantyYears,
-                isVisible,
-                isFeatured,
-                wifiEnabled,
-                heatingCooling,
-                stock,
-                inStore,
-                energyClass,
-                seer,
-                scop,
-                btu,
-                productType,
-                powerVal,
-                productTrait,
-                Boolean(isAccessory),
-              ],
-            );
-            const newId = insertRes.rows[0].id;
-            if (catPath) {
-              await assignCategoryPath(newId, catPath);
-            }
-            await inheritSubcategorySections(newId);
-            createdCount++;
-          }
-        } catch (rowErr) {
-          errors.push({ row: i + 1, error: rowErr.message });
-        }
+        return res.status(202).json(job);
       }
 
-      await syncExistingSubcategorySections();
-
-      res.json({
-        message: `Importi përfundoi me sukses: ${updatedCount} produkte u përditësuan, ${createdCount} produkte u shtuan${skippedCount ? `, ${skippedCount} u kapërcyen` : ""}.`,
-        updatedCount,
-        createdCount,
-        skippedCount,
-        errors,
+      const result = await processBatchImportItems(items, {
+        shouldUpdateExisting,
+        shouldCreateNew,
       });
+      res.json(result);
     } catch (err) {
       next(err);
     }
