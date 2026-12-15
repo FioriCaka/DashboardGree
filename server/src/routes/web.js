@@ -106,7 +106,7 @@ function productAssetPath(file) {
 
 function splitCategoryPath(rawValue) {
   return String(rawValue || "")
-    .split(/->|\/|>/)
+    .split(/->|>/)
     .map((part) => part.trim())
     .filter(Boolean);
 }
