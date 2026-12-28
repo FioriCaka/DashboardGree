@@ -8,6 +8,7 @@ import { config } from "./config.js";
 import {
 	authRequired,
 	changePassword,
+	createRateLimiter,
 	deleteAccount,
 	forgotPassword,
 	login,
@@ -36,6 +37,7 @@ const uploadsDir = path.join(__dirname, "..", config.uploadDir);
 const thumbsCacheDir = path.join(uploadsDir, ".cache");
 
 const app = express();
+app.set("trust proxy", 1);
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 app.use(cors({ origin: isAllowedOrigin, credentials: true }));
@@ -45,15 +47,21 @@ app.use(morgan("dev"));
 
 // Dynamic WebP thumbnail generator with caching
 app.get("/uploads/thumb/*", async (req, res, next) => {
+	const resolvedUploadsDir = path.resolve(uploadsDir);
+	let sourceFilePath = null;
 	try {
 		const relativePath = req.params[0] || "";
-		const safeRelative = path.normalize(relativePath).replace(/^(\.\.[\/\\])+/, "");
-		const sourceFilePath = path.join(uploadsDir, safeRelative);
+		const candidate = path.resolve(resolvedUploadsDir, relativePath);
+		if (!candidate.startsWith(resolvedUploadsDir + path.sep)) {
+			return res.status(400).send("Invalid path");
+		}
+		sourceFilePath = candidate;
 
 		if (!fs.existsSync(sourceFilePath)) {
 			return res.status(404).send("Not found");
 		}
 
+		const safeRelative = path.relative(resolvedUploadsDir, sourceFilePath);
 		const ext = path.extname(safeRelative).toLowerCase();
 		if (![".jpg", ".jpeg", ".png", ".webp", ".avif"].includes(ext)) {
 			return res.sendFile(sourceFilePath);
@@ -82,9 +90,12 @@ app.get("/uploads/thumb/*", async (req, res, next) => {
 		return res.sendFile(cacheFilePath);
 	} catch (err) {
 		console.error("Thumbnail generation error:", err);
-		const fallbackPath = path.join(uploadsDir, path.normalize(req.params[0] || ""));
-		if (fs.existsSync(fallbackPath)) {
-			return res.sendFile(fallbackPath);
+		if (
+			sourceFilePath &&
+			sourceFilePath.startsWith(resolvedUploadsDir + path.sep) &&
+			fs.existsSync(sourceFilePath)
+		) {
+			return res.sendFile(sourceFilePath);
 		}
 		next(err);
 	}
@@ -101,11 +112,14 @@ app.use(
 	}),
 );
 
+const authLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, keyPrefix: "auth" });
+const resetLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 10, keyPrefix: "reset" });
+
 app.get(["/health", "/status"], (_req, res) => res.json({ status: "ok" }));
-app.post("/api/register", register);
-app.post("/api/login", login);
-app.post("/api/forgot-password", forgotPassword);
-app.post("/api/reset-password", resetPassword);
+app.post("/api/register", authLimiter, register);
+app.post("/api/login", authLimiter, login);
+app.post("/api/forgot-password", resetLimiter, forgotPassword);
+app.post("/api/reset-password", resetLimiter, resetPassword);
 app.use("/api", webRoutes);
 
 app.use("/api", authRequired);

@@ -9,116 +9,158 @@ export default function Login({ onLogin }) {
 	const [form, setForm] = useState({
 		name: "",
 		last_name: "",
-		email: "admin@example.com",
+		identifier: "",
+		email: "",
 		phone_number: "",
-		password: "asdasdasd",
-		role: "client",
+		password: "",
 	});
+	const [submitting, setSubmitting] = useState(false);
 	const [error, setError] = useState("");
 
 	async function submit(event) {
 		event.preventDefault();
 		setError("");
+		setSubmitting(true);
 		try {
-			const response =
-				mode === "login"
-					? await authApi.login({
-							phone_number: form.phone_number,
-							email: form.email,
-							password: form.password,
-						})
-					: await authApi.register(form);
+			let response;
+			if (mode === "login") {
+				const rawId = form.identifier.trim();
+				const payload = rawId.includes("@")
+					? { email: rawId, password: form.password }
+					: { phone_number: rawId, password: form.password };
+				response = await authApi.login(payload);
+			} else {
+				response = await authApi.register({
+					name: form.name.trim(),
+					last_name: form.last_name.trim(),
+					email: form.email.trim(),
+					phone_number: form.phone_number.trim(),
+					password: form.password,
+				});
+			}
 			setSession(response);
 			onLogin(response.user);
 		} catch (err) {
 			setError(err.message);
+		} finally {
+			setSubmitting(false);
 		}
 	}
 
 	return (
 		<div className="authScreen">
-			<form className="authPanel" onSubmit={submit}>
-				<div className="brand large">
-					<span className="brandMark">G</span>
-					<span>
-						<strong>Gree</strong>
-						<small>{t("reactDashboard")}</small>
-					</span>
+			<div className="authShell">
+				<div className="authAside">
+					<div className="brand large">
+						<span className="brandMark">G</span>
+						<span>
+							<strong>Gree Profesional</strong>
+							<small>{t("dashboard")}</small>
+						</span>
+					</div>
+					<div className="authHero">
+						<h2>Operations, Sales &amp; Service Control Center</h2>
+						<p>
+							Manage products, installations, technician schedules, warranties,
+							and customer service from one unified workspace.
+						</p>
+						<div className="authStats">
+							<div>
+								<strong>Live Sync</strong>
+								<span>Sales &amp; App Orders</span>
+							</div>
+							<div>
+								<strong>Planner</strong>
+								<span>Team Boards</span>
+							</div>
+						</div>
+					</div>
 				</div>
-				<div className="segmented">
-					<button
-						type="button"
-						className={mode === "login" ? "selected" : ""}
-						onClick={() => setMode("login")}
-					>
-						{t("login")}
-					</button>
-					<button
-						type="button"
-						className={mode === "register" ? "selected" : ""}
-						onClick={() => setMode("register")}
-					>
-						{t("register")}
-					</button>
-				</div>
-				{mode === "register" && (
-					<Input
-						label={t("name")}
-						value={form.name}
-						onChange={(value) => setForm({ ...form, name: value })}
-					/>
-				)}
-				{mode === "register" && (
-					<Input
-						label={t("lastName")}
-						value={form.last_name}
-						onChange={(value) => setForm({ ...form, last_name: value })}
-					/>
-				)}
-				<Input
-					label={
-						t("phoneNumber") !== "phoneNumber"
-							? t("phoneNumber")
-							: "Phone Number"
-					}
-					value={form.phone_number}
-					onChange={(value) => setForm({ ...form, phone_number: value })}
-				/>
-				{mode === "register" && (
-					<Input
-						label={t("email")}
-						type="email"
-						value={form.email}
-						onChange={(value) => setForm({ ...form, email: value })}
-					/>
-				)}
-				<Input
-					label={t("password")}
-					type="password"
-					value={form.password}
-					onChange={(value) => setForm({ ...form, password: value })}
-				/>
-				{mode === "register" && (
-					<label>
-						<span>{t("roleId")}</span>
-						<select
-							value={form.role}
-							onChange={(event) =>
-								setForm({ ...form, role: event.target.value })
-							}
+
+				<form className="authPanel" onSubmit={submit}>
+					<div className="authHeader">
+						<h3>{mode === "login" ? t("login") : t("register")}</h3>
+						<p className="muted">
+							{mode === "login"
+								? "Sign in with your phone number or email."
+								: "Create a client account to get started."}
+						</p>
+					</div>
+
+					<div className="segmented">
+						<button
+							type="button"
+							className={mode === "login" ? "selected" : ""}
+							onClick={() => {
+								setMode("login");
+								setError("");
+							}}
 						>
-							<option value="client">{t("client")}</option>
-							<option value="teknik">{t("teknik")}</option>
-							<option value="shites">{t("shites")}</option>
-							<option value="menaxher">{t("menaxher")}</option>
-						</select>
-					</label>
-				)}
-				{error && <p className="error">{error}</p>}
-				<button className="primary">
-					{mode === "login" ? t("login") : t("register")}
-				</button>
-			</form>
+							{t("login")}
+						</button>
+						<button
+							type="button"
+							className={mode === "register" ? "selected" : ""}
+							onClick={() => {
+								setMode("register");
+								setError("");
+							}}
+						>
+							{t("register")}
+						</button>
+					</div>
+
+					{mode === "login" ? (
+						<Input
+							label={`${t("phoneNumber")} / ${t("email")}`}
+							value={form.identifier}
+							onChange={(value) => setForm({ ...form, identifier: value })}
+						/>
+					) : (
+						<>
+							<div className="authRow">
+								<Input
+									label={t("name")}
+									value={form.name}
+									onChange={(value) => setForm({ ...form, name: value })}
+								/>
+								<Input
+									label={t("lastName")}
+									value={form.last_name}
+									onChange={(value) => setForm({ ...form, last_name: value })}
+								/>
+							</div>
+							<Input
+								label={t("phoneNumber")}
+								value={form.phone_number}
+								onChange={(value) => setForm({ ...form, phone_number: value })}
+							/>
+							<Input
+								label={t("email")}
+								type="email"
+								value={form.email}
+								onChange={(value) => setForm({ ...form, email: value })}
+							/>
+						</>
+					)}
+
+					<Input
+						label={t("password")}
+						type="password"
+						value={form.password}
+						onChange={(value) => setForm({ ...form, password: value })}
+					/>
+
+					{error && <p className="error">{error}</p>}
+					<button className="primary authSubmit" disabled={submitting}>
+						{submitting
+							? t("loading")
+							: mode === "login"
+								? t("login")
+								: t("register")}
+					</button>
+				</form>
+			</div>
 		</div>
 	);
 }

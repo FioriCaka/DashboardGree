@@ -5,6 +5,7 @@ dist
 coverage
 uploads
 logs
+*.log
 *.dump
 *.tar.gz
 npm-debug.log*

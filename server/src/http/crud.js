@@ -55,6 +55,23 @@ export function resourceRouter(config) {
 		afterUpdate,
 	} = config;
 
+	const filterableColumns = new Set([
+		id,
+		...(writable ?? []).map(toSnake),
+		"status",
+		"status_id",
+		"priority",
+		"priority_id",
+		"category_id",
+		"main_category_id",
+		"subcategory_id",
+		"client_id",
+		"product_id",
+		"role_id",
+		"type",
+		"is_visible",
+	]);
+
 	async function list(req, res, next) {
 		try {
 			const { page, perPage, offset } = parsePagination(req);
@@ -70,6 +87,12 @@ export function resourceRouter(config) {
 				if (["page", "per_page", "perPage", "search"].includes(key)) continue;
 				if (val !== undefined && val !== null && val !== "") {
 					const snakeKey = toSnake(key);
+					if (
+						!/^[a-z][a-z0-9_]*$/.test(snakeKey) ||
+						!filterableColumns.has(snakeKey)
+					) {
+						continue;
+					}
 					const parsedVal = typeof val === "string" && !isNaN(val) && val.trim() !== "" ? Number(val) : val;
 					params.push(parsedVal);
 					where.push(`${table}.${snakeKey} = $${params.length}`);
@@ -77,7 +100,7 @@ export function resourceRouter(config) {
 			}
 			const whereSql = where.length ? `where ${where.join(" and ")}` : "";
 			const totalResult = await query(
-				`select count(*)::int as total from ${table} ${listJoins} ${whereSql}`,
+				`select count(distinct ${table}.${id})::int as total from ${table} ${listJoins} ${whereSql}`,
 				params,
 			);
 			const result = await query(

@@ -15,6 +15,17 @@ import ResourcePage from "./views/ResourcePage.jsx";
 import SendNotificationModal from "./views/SendNotificationModal.jsx";
 import PlannerPage from "./views/PlannerPage.jsx";
 
+function getUserInitials(user) {
+  const parts = [user?.name, user?.last_name].filter(Boolean);
+  if (!parts.length) return "G";
+  return parts
+    .map((p) => String(p).trim()[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+}
+
 function App() {
   const { t, lang, toggle } = useLang();
   const [user, setUser] = useState(getStoredUser());
@@ -27,22 +38,32 @@ function App() {
     [user],
   );
   const [active, setActive] = useState("planner");
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1024,
+  );
 
   useEffect(() => {
+    const onUnauthorized = () => setUser(null);
+    window.addEventListener("gree:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("gree:unauthorized", onUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
     if (active === "profile") return;
-    if (
-      availableModules.length &&
-      !availableModules.some((item) => item.key === active)
-    ) {
+    if (!availableModules.length) {
+      setActive("profile");
+      return;
+    }
+    if (!availableModules.some((item) => item.key === active)) {
       setActive(availableModules[0].key);
     }
-  }, [availableModules, active]);
+  }, [availableModules, active, user]);
 
   if (!user) return <Login onLogin={setUser} />;
 
-  const ActiveIcon =
-    availableModules.find((item) => item.key === active)?.icon ?? BarChart3;
+  const activeModule = availableModules.find((item) => item.key === active);
+  const ActiveIcon = activeModule?.icon ?? BarChart3;
 
   function navigate(key) {
     setActive(key);
@@ -65,6 +86,7 @@ function App() {
             <small>{user.role}</small>
           </span>
         </div>
+
         <nav>
           {availableModules.map((item) => {
             const Icon = item.icon;
@@ -88,25 +110,37 @@ function App() {
             <span>{t("profile")}</span>
           </button>
         </nav>
+
         <div className="sidebarFooter">
-          <button
-            className="langToggle"
-            onClick={toggle}
-            title={t("switchLanguage")}
-          >
-            <Globe size={16} />
-            <span>{lang.toUpperCase()}</span>
-          </button>
-          <button
-            className="logout"
-            onClick={() => {
-              clearSession();
-              setUser(null);
-            }}
-          >
-            <LogOut size={16} />
-            <span>{t("logout")}</span>
-          </button>
+          <div className="sidebarUserCard">
+            <span className="userAvatar">{getUserInitials(user)}</span>
+            <div className="sidebarUserMeta">
+              <strong>
+                {user.name} {user.last_name ?? ""}
+              </strong>
+              <small>{user.email || user.phone_number || user.role}</small>
+            </div>
+          </div>
+          <div className="sidebarFooterActions">
+            <button
+              className="langToggle"
+              onClick={toggle}
+              title={t("switchLanguage")}
+            >
+              <Globe size={15} />
+              <span>{lang.toUpperCase()}</span>
+            </button>
+            <button
+              className="logout"
+              onClick={() => {
+                clearSession();
+                setUser(null);
+              }}
+            >
+              <LogOut size={15} />
+              <span>{t("logout")}</span>
+            </button>
+          </div>
         </div>
       </aside>
       <main>
@@ -124,11 +158,24 @@ function App() {
               <h1>
                 {active === "profile"
                   ? t("profile")
-                  : t(modules.find((item) => item.key === active)?.key ?? "")}
+                  : t(activeModule?.key ?? "")}
               </h1>
             </div>
           </div>
-          <ActiveIcon size={28} />
+          <div className="topbar-right">
+            <div className="topbarBadge">
+              <ActiveIcon size={18} />
+              <span>{user.role}</span>
+            </div>
+            <button
+              type="button"
+              className="topbarAvatarBtn"
+              onClick={() => navigate("profile")}
+              title={t("profile")}
+            >
+              {getUserInitials(user)}
+            </button>
+          </div>
         </header>
         {active === "profile" ? (
           <Profile user={user} onUser={setUser} />
@@ -139,10 +186,7 @@ function App() {
             onClose={() => setActive(availableModules[0]?.key ?? "sales")}
           />
         ) : (
-          <ResourcePage
-            module={modules.find((item) => item.key === active)}
-            user={user}
-          />
+          <ResourcePage module={activeModule} user={user} />
         )}
       </main>
     </div>

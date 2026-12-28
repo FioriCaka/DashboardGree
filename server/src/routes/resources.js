@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import fs from "node:fs/promises";
@@ -123,7 +124,10 @@ const users = resourceRouter({
 	schema: schemas.user,
 	beforeCreate: async (payload) => ({
 		...payload,
-		password: await bcrypt.hash(payload.password ?? "asdasdasd", 10),
+		password: await bcrypt.hash(
+			payload.password ?? randomBytes(12).toString("base64url"),
+			10,
+		),
 	}),
 	beforeUpdate: async (payload) =>
 		payload.password
@@ -173,7 +177,10 @@ const clients = resourceRouter({
 			roleId,
 			createdBy: payload.createdBy ?? req.user.id,
 			mustChangePassword: true,
-			password: await bcrypt.hash(payload.password ?? "asdasdasd", 10),
+			password: await bcrypt.hash(
+				payload.password ?? randomBytes(12).toString("base64url"),
+				10,
+			),
 		};
 	},
 	beforeUpdate: async (payload) =>

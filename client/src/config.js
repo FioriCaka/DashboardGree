@@ -9,10 +9,9 @@ import ShoppingCart from "lucide-react/dist/esm/icons/shopping-cart.js";
 import Users from "lucide-react/dist/esm/icons/users.js";
 import Wrench from "lucide-react/dist/esm/icons/wrench.js";
 import Kanban from "lucide-react/dist/esm/icons/kanban.js";
+import { API_URL } from "./api.js";
 
-export const ASSET_BASE = (
-	import.meta.env.VITE_API_URL || "http://localhost:4000/api"
-).replace(/\/api\/?$/, "");
+export const ASSET_BASE = API_URL.replace(/\/api\/?$/, "");
 
 export function assetUrl(path) {
 	if (!path) return null;
@@ -353,12 +352,10 @@ export const labels = {
 	unitPrice: "Çmimi Njësi (ALL)",
 	discount: "Zbritje (ALL)",
 	paymentStatus: "Status Pagese",
-	priorityId: "Prioritet",
 	installationDate: "Data Instalimit",
 	serialNumber: "Numër Serial",
 	notes: "Shënime",
 	technicianJobId: "Technician Job",
-	technicianId: "Technician",
 	technicianIds: "Technicians",
 	categoryId: "Category",
 	mainCategoryId: "Main Category",

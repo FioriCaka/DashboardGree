@@ -1,4 +1,23 @@
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:4000/api";
+function resolveApiUrl() {
+  const envUrl = String(import.meta.env.VITE_API_URL || "").trim();
+  if (envUrl) return envUrl.replace(/\/+$/, "");
+  if (typeof window !== "undefined") {
+    const { protocol, hostname, port } = window.location;
+    const isLocal =
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      /^192\.168\./.test(hostname) ||
+      /^10\./.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname);
+    if (isLocal && port && port !== "80" && port !== "443") {
+      return `${protocol}//${hostname}:4000/api`;
+    }
+    return `${protocol}//${hostname}/api`;
+  }
+  return "http://localhost:4000/api";
+}
+
+export const API_URL = resolveApiUrl();
 
 export function getToken() {
   return localStorage.getItem("gree_token");
@@ -15,8 +34,13 @@ export function clearSession() {
 }
 
 export function getStoredUser() {
-  const raw = localStorage.getItem("gree_user");
-  return raw ? JSON.parse(raw) : null;
+  try {
+    const raw = localStorage.getItem("gree_user");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    clearSession();
+    return null;
+  }
 }
 
 export async function api(path, options = {}) {
@@ -30,6 +54,10 @@ export async function api(path, options = {}) {
     },
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401 && !path.startsWith("/login") && !path.startsWith("/register")) {
+    clearSession();
+    window.dispatchEvent(new CustomEvent("gree:unauthorized"));
+  }
   if (!response.ok) {
     const details = Array.isArray(data.details)
       ? `: ${data.details.map((issue) => `${issue.path?.join(".")}: ${issue.message}`).join(", ")}`

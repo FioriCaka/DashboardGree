@@ -404,20 +404,33 @@ router.post("/my/orders", async (req, res, next) => {
 					: 0,
 			}));
 		} else {
+			if (!product_id) {
+				throw new HttpError(422, "product_id eshte i detyrueshem.");
+			}
+			const prodRes = await query(
+				`select id, name, sku, price, installation_price, maintenance_price
+				 from products
+				 where id = $1 and deleted_at is null`,
+				[product_id],
+			);
+			const prod = prodRes.rows[0];
+			if (!prod) {
+				throw new HttpError(404, "Produkti nuk u gjet.");
+			}
 			items = [
 				{
-					product_id: product_id || null,
-					product_name: product_name || "Produkt GREE",
-					product_sku: product_sku || null,
-					quantity: Math.max(1, parseInt(quantity) || 1),
-					unit_price: parseFloat(unit_price) || 0,
+					product_id: prod.id,
+					product_name: prod.name || "Produkt GREE",
+					product_sku: prod.sku || null,
+					quantity: Math.max(1, parseInt(quantity, 10) || 1),
+					unit_price: parseFloat(prod.price) || 0,
 					include_installation: Boolean(include_installation),
 					installation_price: Boolean(include_installation)
-						? parseFloat(installation_price) || 0
+						? parseFloat(prod.installation_price) || 0
 						: 0,
 					include_maintenance: Boolean(include_maintenance),
 					maintenance_price: Boolean(include_maintenance)
-						? parseFloat(maintenance_price) || 0
+						? parseFloat(prod.maintenance_price) || 0
 						: 0,
 				},
 			];
@@ -638,52 +651,7 @@ router.post("/my/orders/:id/cancel", async (req, res, next) => {
 	}
 });
 
-// ─── ORDERS (STAFF) ───────────────────────────────────────────────────────────
-
-router.get("/orders", staff, async (req, res, next) => {
-	try {
-		const { page, perPage, offset } = parsePagination(req);
-		const params = [];
-		const where = ["orders.deleted_at is null"];
-
-		if (req.query.status) {
-			params.push(req.query.status);
-			where.push(`orders.status = $${params.length}`);
-		}
-		if (req.query.search) {
-			params.push(`%${String(req.query.search).toLowerCase()}%`);
-			where.push(
-				`(lower(orders.order_number) like $${params.length}` +
-					` or lower(orders.delivery_name) like $${params.length}` +
-					` or lower(coalesce(c.name,'')) like $${params.length}` +
-					` or lower(coalesce(c.last_name,'')) like $${params.length})`,
-			);
-		}
-
-		const whereSql = `where ${where.join(" and ")}`;
-		const totalResult = await query(
-			`select count(*)::int as total
-       from orders left join client c on c.id = orders.client_id ${whereSql}`,
-			params,
-		);
-		const result = await query(
-			`select orders.*,
-              c.name as client_name, c.last_name as client_last_name, c.phone_number as client_phone
-       from orders
-       left join client c on c.id = orders.client_id
-       ${whereSql}
-       order by orders.created_at desc
-       limit $${params.length + 1} offset $${params.length + 2}`,
-			[...params, perPage, offset],
-		);
-		res.json({
-			data: result.rows,
-			meta: { page, per_page: perPage, total: totalResult.rows[0].total },
-		});
-	} catch (error) {
-		next(error);
-	}
-});
+// ─── ORDERS (STAFF STATUS) ────────────────────────────────────────────────────
 
 router.patch("/orders/:id/status", staff, async (req, res, next) => {
 	try {
@@ -713,28 +681,6 @@ router.patch("/orders/:id/status", staff, async (req, res, next) => {
 		);
 		if (!result.rows[0]) throw new HttpError(404, "Porosia nuk u gjet.");
 		res.json({ data: result.rows[0] });
-	} catch (error) {
-		next(error);
-	}
-});
-
-router.get("/orders/:id", staff, async (req, res, next) => {
-	try {
-		const orderResult = await query(
-			`select orders.*,
-              c.name as client_name, c.last_name as client_last_name, c.phone_number as client_phone
-       from orders
-       left join client c on c.id = orders.client_id
-       where orders.id = $1 and orders.deleted_at is null`,
-			[req.params.id],
-		);
-		const order = orderResult.rows[0];
-		if (!order) throw new HttpError(404, "Porosia nuk u gjet.");
-		const itemsResult = await query(
-			"select * from order_items where order_id = $1 order by id",
-			[order.id],
-		);
-		res.json({ data: { ...order, items: itemsResult.rows } });
 	} catch (error) {
 		next(error);
 	}

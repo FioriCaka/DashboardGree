@@ -25,10 +25,13 @@ export default function ResourcePage({ module, user }) {
 	const [viewingProduct, setViewingProduct] = useState(null);
 	const [viewingPhotos, setViewingPhotos] = useState(null);
 	const [managingCategories, setManagingCategories] = useState(false);
+	const [loading, setLoading] = useState(false);
 	const [error, setError] = useState("");
 
 	async function load(targetPage = page, targetPerPage = perPage) {
+		if (!module?.key) return;
 		setError("");
+		setLoading(true);
 		try {
 			const [list, lookupData] = await Promise.all([
 				resourceApi.list(module.key, { search, page: targetPage, per_page: targetPerPage }),
@@ -39,13 +42,15 @@ export default function ResourcePage({ module, user }) {
 			setLookups(lookupData);
 		} catch (err) {
 			setError(err.message);
+		} finally {
+			setLoading(false);
 		}
 	}
 
 	useEffect(() => {
 		setPage(1);
 		load(1, perPage);
-	}, [module.key]);
+	}, [module?.key]);
 
 	useEffect(() => {
 		load(page, perPage);
@@ -62,9 +67,18 @@ export default function ResourcePage({ module, user }) {
 	}
 
 	async function remove(row) {
-		await resourceApi.remove(rowResource(row), row.id);
-		load(page, perPage);
+		const label = row.name ?? row.title ?? row.code ?? `#${row.id}`;
+		if (!window.confirm(`${t("delete")} ${label}?`)) return;
+		setError("");
+		try {
+			await resourceApi.remove(rowResource(row), row.id);
+			load(page, perPage);
+		} catch (err) {
+			setError(err.message || "Failed to delete item.");
+		}
 	}
+
+	if (!module) return null;
 
 	const total = meta.total ?? rows.length;
 	const totalPages = Math.max(1, Math.ceil(total / perPage));
@@ -117,7 +131,25 @@ export default function ResourcePage({ module, user }) {
 						</tr>
 					</thead>
 					<tbody>
-						{rows.map((row) => (
+						{loading && rows.length === 0 ? (
+							<tr>
+								<td
+									colSpan={module.columns.length + (formFields[module.key] ? 1 : 0)}
+									className="emptyStateCell"
+								>
+									{t("loading")}
+								</td>
+							</tr>
+						) : rows.length === 0 ? (
+							<tr>
+								<td
+									colSpan={module.columns.length + (formFields[module.key] ? 1 : 0)}
+									className="emptyStateCell"
+								>
+									No records found.
+								</td>
+							</tr>
+						) : rows.map((row) => (
 							<tr key={`${row.row_origin ?? module.key}-${row.id}`}>
 								{module.columns.map((column) => (
 									<td key={column} className={`col-${column}`}>

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,23 @@ import { z } from "zod";
 import { config } from "./config.js";
 import { HttpError } from "./http/errors.js";
 import { query } from "./db/pool.js";
+
+const authRateBuckets = new Map();
+
+export function createRateLimiter({ windowMs = 15 * 60 * 1000, max = 20, keyPrefix = "auth" } = {}) {
+	return (req, _res, next) => {
+		const ip = req.ip || req.socket?.remoteAddress || "unknown";
+		const key = `${keyPrefix}:${ip}`;
+		const now = Date.now();
+		const timestamps = (authRateBuckets.get(key) ?? []).filter((ts) => now - ts < windowMs);
+		if (timestamps.length >= max) {
+			return next(new HttpError(429, "Shumë tentativa. Ju lutem provoni përsëri më vonë."));
+		}
+		timestamps.push(now);
+		authRateBuckets.set(key, timestamps);
+		next();
+	};
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsRoot = path.join(__dirname, "..", config.uploadDir);
@@ -342,11 +360,14 @@ export async function forgotPassword(req, res, next) {
 		);
 		const user = result.rows[0];
 		if (!user) {
-			throw new HttpError(404, "Nuk u gjet asnjë llogari me këtë numër telefoni ose email.");
+			return res.json({
+				message: "Nëse llogaria ekziston, kodi i verifikimit u dërgua me sukses.",
+				expires_in: "15 minuta",
+			});
 		}
 
-		// Generate 6-digit code
-		const code = Math.floor(100000 + Math.random() * 900000).toString();
+		// Generate cryptographically secure 6-digit code
+		const code = String(randomInt(100000, 1000000));
 
 		await query(
 			`insert into password_resets (identifier, code, user_type, user_id, expires_at)
@@ -354,11 +375,12 @@ export async function forgotPassword(req, res, next) {
 			[identifier, code, user.type, user.id],
 		);
 
-		console.log(`[AUTH] Password reset code for ${identifier}: ${code}`);
+		if (process.env.NODE_ENV !== "production") {
+			console.log(`[AUTH] Password reset code for ${identifier}: ${code}`);
+		}
 
 		res.json({
-			message: "Kodi i verifikimit u dërgua me sukses.",
-			code, // Returned for dev/testing convenience
+			message: "Nëse llogaria ekziston, kodi i verifikimit u dërgua me sukses.",
 			expires_in: "15 minuta",
 		});
 	} catch (error) {

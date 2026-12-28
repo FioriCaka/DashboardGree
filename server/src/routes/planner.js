@@ -1,9 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
+import { requireRoles } from "../auth.js";
 import { query } from "../db/pool.js";
 import { sendPush } from "../push.js";
 
 const router = Router();
+router.use("/planner", requireRoles("admin", "menaxher", "shites", "teknik"));
 
 // Helper to auto-create tables if they don't exist yet
 async function createPlannerTablesIfNotExist() {
@@ -403,7 +405,7 @@ router.post("/planner/tasks", async (req, res, next) => {
 					[task.id, uid]
 				);
 				// Send push notification to assigned user
-				sendPush("user", uid, "New Task Assigned", `You were assigned task: ${task.title}`).catch(() => {});
+				sendPush([{ type: "user", id: uid }], "New Task Assigned", `You were assigned task: ${task.title}`).catch(() => {});
 			}
 		}
 
@@ -483,6 +485,9 @@ router.put("/planner/tasks/:id", async (req, res, next) => {
 			completedAtClause = ", completed_at = NULL";
 		}
 
+		const hasStartDate = payload.start_date !== undefined;
+		const hasDueDate = payload.due_date !== undefined;
+
 		const taskRes = await query(
 			`UPDATE planner_tasks 
 			 SET title = COALESCE($1, title),
@@ -490,21 +495,23 @@ router.put("/planner/tasks/:id", async (req, res, next) => {
 				 bucket_id = COALESCE($3, bucket_id),
 				 priority = COALESCE($4, priority),
 				 progress_status = COALESCE($5, progress_status),
-				 start_date = $6,
-				 due_date = $7,
-				 preview_type = COALESCE($8, preview_type),
+				 start_date = CASE WHEN $6::boolean THEN $7::date ELSE start_date END,
+				 due_date = CASE WHEN $8::boolean THEN $9::date ELSE due_date END,
+				 preview_type = COALESCE($10, preview_type),
 				 updated_at = NOW()
 				 ${completedAtClause}
-			 WHERE id = $9 RETURNING *`,
+			 WHERE id = $11 RETURNING *`,
 			[
-				payload.title,
-				payload.description,
-				payload.bucket_id,
-				payload.priority,
-				payload.progress_status,
-				payload.start_date === undefined ? undefined : payload.start_date,
-				payload.due_date === undefined ? undefined : payload.due_date,
-				payload.preview_type,
+				payload.title ?? null,
+				payload.description ?? null,
+				payload.bucket_id ?? null,
+				payload.priority ?? null,
+				payload.progress_status ?? null,
+				hasStartDate,
+				hasStartDate ? payload.start_date : null,
+				hasDueDate,
+				hasDueDate ? payload.due_date : null,
+				payload.preview_type ?? null,
 				id,
 			]
 		);
