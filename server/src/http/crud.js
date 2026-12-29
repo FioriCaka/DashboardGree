@@ -170,7 +170,7 @@ export function resourceRouter(config) {
 			const columns = keys.map(toSnake);
 			const values = keys.map((key) => {
 				const val = prepared[key];
-				if ((key === "photos" || key === "videos") && (Array.isArray(val) || (typeof val === "object" && val !== null))) {
+				if ((key === "photos" || key === "videos" || key === "items") && (Array.isArray(val) || (typeof val === "object" && val !== null))) {
 					return JSON.stringify(val);
 				}
 				return val;
@@ -199,7 +199,7 @@ export function resourceRouter(config) {
 			if (!keys.length) throw new HttpError(422, "No writable fields supplied");
 			const values = keys.map((key) => {
 				const val = prepared[key];
-				if ((key === "photos" || key === "videos") && (Array.isArray(val) || (typeof val === "object" && val !== null))) {
+				if ((key === "photos" || key === "videos" || key === "items") && (Array.isArray(val) || (typeof val === "object" && val !== null))) {
 					return JSON.stringify(val);
 				}
 				return val;
@@ -390,6 +390,10 @@ export const schemas = {
 		serialNumber: z.string().optional().nullable(),
 		systemNotes: z.string().optional().nullable(),
 		notes: z.string().optional().nullable(),
+		items: z.array(z.any()).optional().nullable(),
+		propertyType: z.string().optional().nullable(),
+		clientTypeSnapshot: z.string().optional().nullable(),
+		clientNipt: z.string().optional().nullable(),
 		photos: z.array(z.string()).optional().nullable(),
 		warrantyDocUrl: z.string().optional().nullable(),
 	}),

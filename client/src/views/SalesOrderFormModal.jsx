@@ -19,6 +19,29 @@ const ORDER_SOURCES = [
 	{ value: "tjeter", label: "Tjetër" },
 ];
 
+const CLIENT_TYPES = [
+	{ value: "individual", label: "Individual" },
+	{ value: "company", label: "Kompani / Biznes" },
+	{ value: "partner", label: "Partner" },
+	{ value: "distributor", label: "Distributor" },
+];
+
+function normalizeClientType(raw) {
+	const v = String(raw || "individual").trim().toLowerCase();
+	if (v === "biznes" || v === "company") return "company";
+	if (v === "partner") return "partner";
+	if (v === "distributor") return "distributor";
+	return "individual";
+}
+
+function getProductListPrice(prod) {
+	if (!prod) return 0;
+	const lp = Number(prod.list_price);
+	if (Number.isFinite(lp) && lp > 0) return lp;
+	const pr = Number(prod.price);
+	return Number.isFinite(pr) && pr > 0 ? pr : 0;
+}
+
 export default function SalesOrderFormModal({
 	row,
 	user,
@@ -48,9 +71,7 @@ export default function SalesOrderFormModal({
 		);
 	}, [row?.client_id, lookups.clients]);
 
-	const [clientMode, setClientMode] = useState(
-		isEdit || row?.client_id ? "existing" : "existing",
-	);
+	const [clientMode, setClientMode] = useState("existing");
 	const [clientId, setClientId] = useState(
 		row?.client_id ? String(row.client_id) : "",
 	);
@@ -67,11 +88,50 @@ export default function SalesOrderFormModal({
 	const [address, setAddress] = useState(
 		row?.address ?? matchedClient?.address ?? "",
 	);
-
-	const [productId, setProductId] = useState(
-		row?.product_id ? String(row.product_id) : "",
+	const [clientType, setClientType] = useState(
+		normalizeClientType(
+			row?.client_type_snapshot ?? matchedClient?.client_type ?? "individual",
+		),
 	);
-	const [quantity, setQuantity] = useState(row?.quantity ?? 1);
+	const [clientNipt, setClientNipt] = useState(
+		row?.client_nipt ?? matchedClient?.nipt ?? "",
+	);
+	const [propertyType, setPropertyType] = useState(() => {
+		const raw = String(
+			row?.property_type ?? matchedClient?.residential_commercial ?? "residential",
+		).toLowerCase();
+		return raw.includes("comm") || raw.includes("komerc")
+			? "commercial"
+			: "residential";
+	});
+
+	// Multi-product line items
+	const [selectedItems, setSelectedItems] = useState(() => {
+		if (Array.isArray(row?.items) && row.items.length > 0) {
+			return row.items.map((it) => ({
+				productId: Number(it.productId ?? it.product_id),
+				name: it.name ?? it.product_name ?? "Produkt",
+				mainCategory: it.mainCategory ?? it.main_category_name ?? "",
+				subcategory: it.subcategory ?? it.subcategory_name ?? "",
+				quantity: Math.max(1, Number(it.quantity) || 1),
+				unitPrice: Number(it.unitPrice ?? it.unit_price) || 0,
+			}));
+		}
+		if (row?.product_id) {
+			return [
+				{
+					productId: Number(row.product_id),
+					name: row.product_name ?? "Produkt",
+					mainCategory: row.product_type ?? "",
+					subcategory: "",
+					quantity: Math.max(1, Number(row.quantity) || 1),
+					unitPrice: Number(row.unit_price) || 0,
+				},
+			];
+		}
+		return [];
+	});
+
 	const [systemNotes, setSystemNotes] = useState(row?.system_notes ?? "");
 
 	const [systemValue, setSystemValue] = useState(
@@ -81,6 +141,8 @@ export default function SalesOrderFormModal({
 				? String(Number(row.unit_price) * (Number(row?.quantity) || 1))
 				: "",
 	);
+	const [systemValueManual, setSystemValueManual] = useState(isEdit);
+
 	const [prepayment, setPrepayment] = useState(
 		row?.prepayment != null && Number(row.prepayment) > 0
 			? String(row.prepayment)
@@ -172,6 +234,17 @@ export default function SalesOrderFormModal({
 		};
 	}, []);
 
+	// Recompute systemValue from selectedItems whenever items change (unless manually overridden)
+	useEffect(() => {
+		if (systemValueManual) return;
+		const sum = selectedItems.reduce(
+			(acc, it) => acc + (Number(it.quantity) || 1) * (Number(it.unitPrice) || 0),
+			0,
+		);
+		setSystemValue(sum > 0 ? String(sum) : "");
+	}, [selectedItems, systemValueManual]);
+
+	// Recompute totalPrice from systemValue + mountingPrice + transportPrice
 	useEffect(() => {
 		if (totalManuallyEdited) return;
 		const sum =
@@ -180,11 +253,6 @@ export default function SalesOrderFormModal({
 			(Number(transportPrice) || 0);
 		setTotalPrice(sum > 0 ? String(sum) : "");
 	}, [systemValue, mountingPrice, transportPrice, totalManuallyEdited]);
-
-	const selectedProduct = useMemo(
-		() => products.find((p) => String(p.id) === String(productId)) ?? null,
-		[products, productId],
-	);
 
 	const productTree = useMemo(() => {
 		const q = treeSearch.trim().toLowerCase();
@@ -223,7 +291,7 @@ export default function SalesOrderFormModal({
 		const q = clientSearch.trim().toLowerCase();
 		if (!q) return list;
 		return list.filter((c) =>
-			[c.name, c.last_name, c.phone_number, c.email, c.address]
+			[c.name, c.last_name, c.phone_number, c.email, c.address, c.nipt]
 				.filter(Boolean)
 				.join(" ")
 				.toLowerCase()
@@ -240,6 +308,8 @@ export default function SalesOrderFormModal({
 			setClientLastName("");
 			setClientPhone("");
 			setAddress("");
+			setClientType("individual");
+			setClientNipt("");
 		}
 	}
 
@@ -250,6 +320,8 @@ export default function SalesOrderFormModal({
 			setClientLastName("");
 			setClientPhone("");
 			setAddress("");
+			setClientType("individual");
+			setClientNipt("");
 			return;
 		}
 		const found = (lookups.clients ?? []).find(
@@ -260,44 +332,75 @@ export default function SalesOrderFormModal({
 			setClientLastName(found.last_name ?? "");
 			setClientPhone(found.phone_number ?? "");
 			setAddress(found.address ?? "");
-		}
-	}
-
-	function getProductListPrice(prod) {
-		if (!prod) return 0;
-		const lp = Number(prod.list_price);
-		if (Number.isFinite(lp) && lp > 0) return lp;
-		const pr = Number(prod.price);
-		return Number.isFinite(pr) && pr > 0 ? pr : 0;
-	}
-
-	function handlePickProduct(prod) {
-		setProductId(String(prod.id));
-		const qty = Math.max(1, Number(quantity) || 1);
-		const unitLp = getProductListPrice(prod);
-		setSystemValue(unitLp > 0 ? String(unitLp * qty) : "");
-		setTotalManuallyEdited(false);
-		setTreeOpen(false);
-	}
-
-	function handleQuantityChange(val) {
-		setQuantity(val);
-		const qty = Math.max(1, Number(val) || 1);
-		if (selectedProduct) {
-			const unitLp = getProductListPrice(selectedProduct);
-			if (unitLp > 0) {
-				setSystemValue(String(unitLp * qty));
-				setTotalManuallyEdited(false);
+			setClientType(normalizeClientType(found.client_type));
+			setClientNipt(found.nipt ?? "");
+			if (found.residential_commercial) {
+				const rc = String(found.residential_commercial).toLowerCase();
+				setPropertyType(
+					rc.includes("comm") || rc.includes("komerc")
+						? "commercial"
+						: "residential",
+				);
 			}
 		}
+	}
+
+	function handleAddProductFromTree(prod) {
+		setSystemValueManual(false);
+		setTotalManuallyEdited(false);
+		setSelectedItems((prev) => {
+			const idx = prev.findIndex(
+				(it) => String(it.productId) === String(prod.id),
+			);
+			if (idx >= 0) {
+				return prev.map((it, i) =>
+					i === idx ? { ...it, quantity: (Number(it.quantity) || 1) + 1 } : it,
+				);
+			}
+			return [
+				...prev,
+				{
+					productId: Number(prod.id),
+					name: prod.name,
+					mainCategory: prod.main_category_name || "",
+					subcategory: prod.subcategory_name || "",
+					quantity: 1,
+					unitPrice: getProductListPrice(prod),
+				},
+			];
+		});
+	}
+
+	function handleItemChange(idx, field, val) {
+		setSystemValueManual(false);
+		setTotalManuallyEdited(false);
+		setSelectedItems((prev) =>
+			prev.map((it, i) =>
+				i === idx
+					? {
+							...it,
+							[field]:
+								field === "quantity"
+									? Math.max(1, Number(val) || 1)
+									: Number(val) || 0,
+						}
+					: it,
+			),
+		);
+	}
+
+	function handleRemoveItem(idx) {
+		setSystemValueManual(false);
+		setTotalManuallyEdited(false);
+		setSelectedItems((prev) => prev.filter((_, i) => i !== idx));
 	}
 
 	async function handleSubmit(e) {
 		e.preventDefault();
 		setError("");
 
-		if (!productId) {
-			setError("Ju lutem zgjidhni një produkt nga pema e produkteve.");
+		if (selectedItems.length === 0) {
+			setError("Ju lutem zgjidhni të paktën një produkt nga pema e produkteve.");
 			return;
 		}
 		if (clientMode === "existing" && !clientId) {
@@ -315,19 +418,28 @@ export default function SalesOrderFormModal({
 		try {
 			let resolvedClientId =
 				clientMode === "existing" && clientId ? Number(clientId) : null;
+			const resolvedNipt =
+				clientType !== "individual" ? clientNipt.trim() || null : null;
+
 			if (!resolvedClientId) {
 				const createdClient = await resourceApi.create("clients", {
 					name: clientFirstName.trim(),
 					lastName: clientLastName.trim(),
 					phoneNumber: clientPhone.trim() || null,
 					address: address.trim() || null,
-					clientType: "individual",
+					clientType,
+					nipt: resolvedNipt,
+					residentialCommercial:
+						propertyType === "commercial" ? "Commercial" : "Residential",
 					clientStatus: "active",
 				});
 				resolvedClientId = createdClient?.data?.id;
 			}
 
-			const qty = Math.max(1, Number(quantity) || 1);
+			const totalQty = selectedItems.reduce(
+				(sum, it) => sum + Math.max(1, Number(it.quantity) || 1),
+				0,
+			);
 			const sysVal = Number(systemValue) || 0;
 			const mountVal = Number(mountingPrice) || 0;
 			const transVal = Number(transportPrice) || 0;
@@ -342,10 +454,11 @@ export default function SalesOrderFormModal({
 						: "unpaid";
 
 			const payload = {
-				productId: Number(productId),
+				productId: selectedItems[0].productId,
 				clientId: resolvedClientId,
-				quantity: qty,
-				unitPrice: qty > 0 ? Math.round((sysVal / qty) * 100) / 100 : sysVal,
+				quantity: totalQty,
+				unitPrice:
+					totalQty > 0 ? Math.round((sysVal / totalQty) * 100) / 100 : sysVal,
 				systemValue: sysVal,
 				prepayment: prepVal,
 				mountingPrice: mountVal,
@@ -367,6 +480,10 @@ export default function SalesOrderFormModal({
 				fiscalInvoiceNumber: fiscalInvoiceNumber.trim() || null,
 				systemNotes: systemNotes.trim() || null,
 				notes: notes.trim() || null,
+				items: selectedItems,
+				propertyType,
+				clientTypeSnapshot: clientType,
+				clientNipt: resolvedNipt,
 			};
 
 			if (isEdit) {
@@ -386,6 +503,7 @@ export default function SalesOrderFormModal({
 	const numericTotal = Number(totalPrice) || 0;
 	const numericPrepayment = Number(prepayment) || 0;
 	const remainingBalance = Math.max(0, numericTotal - numericPrepayment);
+	const showNipt = clientType !== "individual";
 
 	function handlePrintFletePorosi() {
 		const esc = (v) =>
@@ -406,12 +524,8 @@ export default function SalesOrderFormModal({
 			return m ? `${m[3]}/${m[2]}/${m[1]}` : String(val);
 		};
 
-		const catText = [
-			selectedProduct?.main_category_name,
-			selectedProduct?.subcategory_name,
-			selectedProduct?.name,
-		]
-			.filter(Boolean)
+		const catText = selectedItems
+			.map((it) => [it.mainCategory, it.subcategory, it.name].filter(Boolean).join(" "))
 			.join(" ")
 			.toLowerCase();
 
@@ -421,11 +535,10 @@ export default function SalesOrderFormModal({
 		const cb = (checked) =>
 			`<span class="cb${checked ? " checked" : ""}">${checked ? "✓" : ""}</span>`;
 
-		const systemNoteParts = [];
-		if (selectedProduct?.name) {
-			systemNoteParts.push(`${Math.max(1, Number(quantity) || 1)}x ${selectedProduct.name}`);
-		}
-		if (systemNotes.trim()) systemNoteParts.push(systemNotes.trim());
+		const itemsSummary = selectedItems
+			.map((it) => `${it.quantity}x ${it.name}`)
+			.join(", ");
+		const systemNoteParts = [itemsSummary, systemNotes.trim()].filter(Boolean);
 		const combinedSystemNotes = systemNoteParts.join(" — ");
 
 		const selectedTech = (lookups.technicians ?? []).find(
@@ -433,6 +546,11 @@ export default function SalesOrderFormModal({
 		);
 		const techDisplay = technicianNameCustom.trim() || selectedTech?.name || "";
 		const logoUrl = `${window.location.origin}${import.meta.env.BASE_URL}greeLogo.png`;
+
+		const clientTypeLabel =
+			CLIENT_TYPES.find((ct) => ct.value === clientType)?.label || "Individual";
+		const propTypeLabel =
+			propertyType === "commercial" ? "Komercial" : "Rezidencial";
 
 		const noteLines = String(notes || "")
 			.split(/\r?\n/)
@@ -462,7 +580,7 @@ export default function SalesOrderFormModal({
 
   .banner { background: #cf2e44; color: #fff; text-align: center; font-size: 18px; font-weight: 700; letter-spacing: 0.08em; padding: 6px 10px; margin-bottom: 12px; }
 
-  .box { border: 1.4px solid #2b4c8c; margin-bottom: 14px; page-break-inside: avoid; }
+  .box { border: 1.4px solid #2b4c8c; margin-bottom: 13px; page-break-inside: avoid; }
   .box-tab { display: inline-block; background: #4f67b0; color: #fff; font-size: 12px; font-weight: 600; padding: 3.5px 14px 3.5px 10px; min-width: 28%; }
   .box-tab.tab-sys { min-width: 42%; }
   .box-tab.tab-mid { min-width: 46%; }
@@ -471,28 +589,29 @@ export default function SalesOrderFormModal({
   .client-row { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 7px; }
   .client-row .lbl { width: 105px; font-size: 12px; color: #222; }
   .client-row .val { flex: 1; border-bottom: 1px solid #333; min-height: 18px; padding: 0 8px 1px; font-weight: 700; font-size: 12.5px; color: #0f172a; text-align: center; }
+  .client-meta-line { display: flex; align-items: center; gap: 20px; margin-top: 8px; font-size: 11.5px; color: #222; }
 
   .cb-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 16px; margin-bottom: 7px; font-size: 10.5px; font-weight: 500; color: #222; }
   .cb-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
   .cb { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border: 1.2px solid #444; font-size: 11px; font-weight: 900; line-height: 1; color: #1d4e9e; background: #fff; }
 
   .sys-lines { margin-top: 10px; }
-  .dash-row { display: flex; align-items: flex-end; gap: 6px; margin-bottom: 8px; font-size: 12px; }
+  .dash-row { display: flex; align-items: flex-end; gap: 6px; margin-bottom: 7px; font-size: 12px; }
   .dash-row .lbl { white-space: nowrap; color: #222; }
   .dash-row .val { border-bottom: 1.2px dashed #444; width: 185px; min-height: 17px; padding: 0 6px 1px; font-weight: 700; font-size: 12.5px; color: #0f172a; }
-  .dash-row.wide .val { width: 68%; }
+  .dash-row.wide .val { width: 76%; }
 
-  .pay-row { display: flex; align-items: center; gap: 22px; margin: 5px 0 9px; font-size: 11.5px; color: #222; }
+  .pay-row { display: flex; align-items: center; gap: 22px; margin: 4px 0 8px; font-size: 11.5px; color: #222; }
 
   .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; font-size: 11.5px; color: #222; }
   .ref-line { display: inline-block; min-width: 125px; border-bottom: 1.2px dashed #444; padding: 0 4px; font-weight: 700; }
 
-  .notes-dash-line { border-bottom: 1.2px dashed #444; min-height: 22px; padding: 2px 6px; font-size: 12.5px; font-weight: 600; color: #0f172a; }
+  .notes-dash-line { border-bottom: 1.2px dashed #444; min-height: 21px; padding: 2px 6px; font-size: 12.5px; font-weight: 600; color: #0f172a; }
 
-  .sign-box { border: 1.4px solid #2b4c8c; padding: 14px 20px 24px; display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 16px; min-height: 76px; page-break-inside: avoid; }
+  .sign-box { border: 1.4px solid #2b4c8c; padding: 12px 20px 22px; display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 16px; min-height: 74px; page-break-inside: avoid; }
   .sign-col { text-align: center; }
   .sign-col.left { text-align: left; }
-  .sign-col .s-lbl { font-size: 12px; color: #333; margin-bottom: 14px; }
+  .sign-col .s-lbl { font-size: 12px; color: #333; margin-bottom: 12px; }
   .sign-col .s-val { font-size: 13px; font-weight: 700; color: #0f172a; }
 </style>
 </head>
@@ -527,6 +646,12 @@ export default function SalesOrderFormModal({
         <div class="client-row"><span class="lbl">Mbiemër</span><span class="val">${esc(clientLastName)}</span></div>
         <div class="client-row"><span class="lbl">Nr.kontakti</span><span class="val">${esc(clientPhone)}</span></div>
         <div class="client-row"><span class="lbl">Adresë</span><span class="val">${esc(address)}</span></div>
+        ${showNipt ? `<div class="client-row"><span class="lbl">NIPT</span><span class="val">${esc(clientNipt)}</span></div>` : ""}
+        <div class="client-meta-line">
+          <span><strong>Tipi:</strong> ${esc(clientTypeLabel)}</span>
+          <span class="cb-item">${cb(propertyType === "residential")} Rezidencial</span>
+          <span class="cb-item">${cb(propertyType === "commercial")} Komercial</span>
+        </div>
       </div>
     </div>
 
@@ -573,7 +698,7 @@ export default function SalesOrderFormModal({
     <div class="box">
       <div class="box-tab tab-mid">Burimi i porosisë</div>
       <div class="box-body">
-        <div class="source-row" style="margin-bottom: 7px;">
+        <div class="source-row" style="margin-bottom: 6px;">
           <span class="cb-item">${cb(orderSource === "whatsapp")} Whatsapp</span>
           <span class="cb-item">${cb(orderSource === "facebook")} Facebook</span>
           <span class="cb-item">${cb(orderSource === "instagram")} Instagram</span>
@@ -687,7 +812,7 @@ export default function SalesOrderFormModal({
 										<input
 											value={clientSearch}
 											onChange={(e) => setClientSearch(e.target.value)}
-											placeholder="Emër, mbiemër ose nr. telefoni..."
+											placeholder="Emër, mbiemër, telefon ose NIPT..."
 										/>
 									</div>
 									<div className="fpField">
@@ -715,7 +840,7 @@ export default function SalesOrderFormModal({
 											</strong>
 											<span>{clientPhone || "Pa nr. telefoni"}</span>
 										</div>
-										<div className="fpField" style={{ minWidth: 240, flex: 1 }}>
+										<div className="fpField" style={{ minWidth: 220, flex: 1 }}>
 											<label>Adresa e instalimit</label>
 											<input
 												value={address}
@@ -762,37 +887,125 @@ export default function SalesOrderFormModal({
 								</div>
 							</div>
 						)}
+
+						{/* Client Type + Conditional NIPT + Residential/Commercial */}
+						<div className="fpClientExtraRow">
+							<div className="fpField">
+								<label>Tipi i klientit</label>
+								<select
+									value={clientType}
+									onChange={(e) => setClientType(e.target.value)}
+								>
+									{CLIENT_TYPES.map((ct) => (
+										<option key={ct.value} value={ct.value}>
+											{ct.label}
+										</option>
+									))}
+								</select>
+							</div>
+
+							{showNipt && (
+								<div className="fpField">
+									<label>NIPT</label>
+									<input
+										value={clientNipt}
+										onChange={(e) => setClientNipt(e.target.value)}
+										placeholder="p.sh. L12345678A"
+									/>
+								</div>
+							)}
+
+							<div className="fpField">
+								<label>Kategoria e ambientit</label>
+								<div className="fpModeToggle" style={{ alignSelf: "flex-start" }}>
+									<button
+										type="button"
+										className={propertyType === "residential" ? "active" : ""}
+										onClick={() => setPropertyType("residential")}
+									>
+										Rezidencial
+									</button>
+									<button
+										type="button"
+										className={propertyType === "commercial" ? "active" : ""}
+										onClick={() => setPropertyType("commercial")}
+									>
+										Komercial
+									</button>
+								</div>
+							</div>
+						</div>
 					</section>
 
-					{/* 2. Produkti & Sistemi */}
+					{/* 2. Produktet & Sistemi (Multi-Product) */}
 					<section className="fpCard">
 						<div className="fpCardHead">
-							<h3>2. Zgjedhja e sistemit të kondicionimit</h3>
+							<h3>
+								2. Zgjedhja e sistemit të kondicionimit ({selectedItems.length})
+							</h3>
 							<button
 								type="button"
 								className="fpToggleTreeBtn"
 								onClick={() => setTreeOpen((v) => !v)}
 							>
-								{treeOpen ? "Mbyll pemën" : "Ndrysho produktin"}
+								{treeOpen ? "Mbyll pemën" : "+ Shto produkt"}
 							</button>
 						</div>
 
-						{selectedProduct && (
-							<div className="fpSelectedProductChip">
-								<div>
-									<small>
-										{[
-											selectedProduct.main_category_name,
-											selectedProduct.subcategory_name,
-										]
-											.filter(Boolean)
-											.join(" → ")}
-									</small>
-									<strong>{selectedProduct.name}</strong>
-								</div>
-								<span className="fpPricePill">
-									List Price: {getProductListPrice(selectedProduct).toLocaleString()} ALL
-								</span>
+						{/* Selected Products List */}
+						{selectedItems.length > 0 && (
+							<div className="fpItemsList">
+								{selectedItems.map((it, idx) => (
+									<div key={`${it.productId}-${idx}`} className="fpItemRow">
+										<div className="fpItemInfo">
+											<small>
+												{[it.mainCategory, it.subcategory]
+													.filter(Boolean)
+													.join(" → ") || "Produkt"}
+											</small>
+											<strong>{it.name}</strong>
+										</div>
+										<div className="fpItemControls">
+											<div className="fpItemMiniField">
+												<span>Sasia</span>
+												<input
+													type="number"
+													min="1"
+													value={it.quantity}
+													onChange={(e) =>
+														handleItemChange(idx, "quantity", e.target.value)
+													}
+												/>
+											</div>
+											<div className="fpItemMiniField price">
+												<span>Çmimi (ALL)</span>
+												<input
+													type="number"
+													step="any"
+													value={it.unitPrice}
+													onChange={(e) =>
+														handleItemChange(idx, "unitPrice", e.target.value)
+													}
+												/>
+											</div>
+											<div className="fpItemSubtotal">
+												{(
+													(Number(it.quantity) || 1) *
+													(Number(it.unitPrice) || 0)
+												).toLocaleString()}{" "}
+												ALL
+											</div>
+											<button
+												type="button"
+												className="fpItemRemoveBtn"
+												onClick={() => handleRemoveItem(idx)}
+												title="Hiq produktin"
+											>
+												×
+											</button>
+										</div>
+									</div>
+								))}
 							</div>
 						)}
 
@@ -803,7 +1016,7 @@ export default function SalesOrderFormModal({
 									<input
 										value={treeSearch}
 										onChange={(e) => setTreeSearch(e.target.value)}
-										placeholder="Kërko produkt, kategori ose kod..."
+										placeholder="Kërko produkt për ta shtuar në porosi..."
 									/>
 								</div>
 								<div className="fpTreeScroll">
@@ -868,26 +1081,34 @@ export default function SalesOrderFormModal({
 																		</button>
 																		{sOpen && (
 																			<div className="treeProductList">
-																				{sub.items.map((prod) => (
-																					<button
-																						key={prod.id}
-																						type="button"
-																						className={`treeProductBtn${String(productId) === String(prod.id) ? " active" : ""}`}
-																						onClick={() =>
-																							handlePickProduct(prod)
-																						}
-																					>
-																						<span className="treeProductName">
-																							{prod.name}
-																						</span>
-																						<span className="treeProductMeta">
-																							{getProductListPrice(
-																								prod,
-																							).toLocaleString()}{" "}
-																							ALL
-																						</span>
-																					</button>
-																				))}
+																				{sub.items.map((prod) => {
+																					const isPicked = selectedItems.some(
+																						(it) =>
+																							String(it.productId) ===
+																							String(prod.id),
+																					);
+																					return (
+																						<button
+																							key={prod.id}
+																							type="button"
+																							className={`treeProductBtn${isPicked ? " active" : ""}`}
+																							onClick={() =>
+																								handleAddProductFromTree(prod)
+																							}
+																						>
+																							<span className="treeProductName">
+																								{isPicked ? "✓ " : "+ "}
+																								{prod.name}
+																							</span>
+																							<span className="treeProductMeta">
+																								{getProductListPrice(
+																									prod,
+																								).toLocaleString()}{" "}
+																								ALL
+																							</span>
+																						</button>
+																					);
+																				})}
 																			</div>
 																		)}
 																	</div>
@@ -903,24 +1124,13 @@ export default function SalesOrderFormModal({
 							</div>
 						)}
 
-						<div className="fpGridQtyNotes">
-							<div className="fpField">
-								<label>Sasia</label>
-								<input
-									type="number"
-									min="1"
-									value={quantity}
-									onChange={(e) => handleQuantityChange(e.target.value)}
-								/>
-							</div>
-							<div className="fpField">
-								<label>Shënime sistemi</label>
-								<input
-									value={systemNotes}
-									onChange={(e) => setSystemNotes(e.target.value)}
-									placeholder="p.sh. 2x Fairy 24 BTU"
-								/>
-							</div>
+						<div className="fpField" style={{ marginTop: 12 }}>
+							<label>Shënime sistemi</label>
+							<input
+								value={systemNotes}
+								onChange={(e) => setSystemNotes(e.target.value)}
+								placeholder="p.sh. detaje shtesë për sistemin"
+							/>
 						</div>
 					</section>
 
@@ -955,6 +1165,7 @@ export default function SalesOrderFormModal({
 									value={systemValue}
 									onChange={(e) => {
 										setSystemValue(e.target.value);
+										setSystemValueManual(true);
 										setTotalManuallyEdited(false);
 									}}
 									placeholder="0"

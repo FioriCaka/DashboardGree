@@ -434,6 +434,14 @@ export default function ResourcePage({ module, user }) {
 											) : (
 												<span className="muted">—</span>
 											)
+										) : column === "product_name" &&
+										  Array.isArray(row.items) &&
+										  row.items.length > 1 ? (
+											<span>
+												{row.items
+													.map((it) => `${it.quantity ?? 1}x ${it.name}`)
+													.join(", ")}
+											</span>
 										) : column === "total_price" ? (
 											row.total_price != null ? (
 												<strong>{Number(row.total_price).toLocaleString()} ALL</strong>
