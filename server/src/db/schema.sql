@@ -863,6 +863,38 @@ create table if not exists error_codes (
 create index if not exists idx_error_codes_code on error_codes(code);
 create index if not exists idx_error_codes_product on error_codes(product_id);
 
+-- ─── SEASONAL MAINTENANCE MESSAGES (BEFORE SUMMER & BEFORE WINTER) ────────────
+
+create table if not exists seasonal_maintenance_messages (
+  id bigserial primary key,
+  subcategory_id bigint references subcategories(id) on delete set null,
+  group_name varchar(190) not null unique,
+  usage_note text,
+  summer_text text,
+  winter_text text,
+  operator_note text,
+  reference_source varchar(120),
+  summer_send_month integer not null default 5,
+  summer_send_day integer not null default 15,
+  winter_send_month integer not null default 10,
+  winter_send_day integer not null default 15,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_seasonal_msg_subcat on seasonal_maintenance_messages(subcategory_id);
+
+create table if not exists seasonal_dispatch_log (
+  id bigserial primary key,
+  message_id bigint not null references seasonal_maintenance_messages(id) on delete cascade,
+  season varchar(16) not null check (season in ('summer', 'winter')),
+  dispatch_year integer not null,
+  client_id bigint not null references client(id) on delete cascade,
+  sent_at timestamptz not null default now(),
+  unique(message_id, season, dispatch_year, client_id)
+);
+
 -- ─── WEB CATEGORIES & SUBCATEGORIES ──────────────────────────────────────────
 
 create table if not exists main_categories (

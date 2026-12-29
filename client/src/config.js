@@ -155,6 +155,13 @@ export const modules = [
 		columns: [],
 	},
 	{
+		key: "seasonal_messages",
+		label: "Seasonal Messages",
+		icon: Bell,
+		roles: ["admin"],
+		columns: [],
+	},
+	{
 		key: "reports",
 		label: "Reports",
 		icon: FileText,

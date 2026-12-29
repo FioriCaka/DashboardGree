@@ -12,6 +12,7 @@ const en = {
 	projects: "Projects",
 	news: "News & Blogs",
 	reports: "Reports",
+	seasonal_messages: "Seasonal Messages",
 	error_codes: "Error Codes",
 
 	// ── Navigation / Shell ───────────────────────────────────────────────────────
@@ -317,6 +318,7 @@ const sq = {
 	projects: "Projektet",
 	news: "Lajme & Blog",
 	reports: "Raportet",
+	seasonal_messages: "Këshilla Sezonale",
 	error_codes: "Kodet e Gabimit",
 
 	// ── Navigation / Shell ───────────────────────────────────────────────────────

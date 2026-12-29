@@ -3767,5 +3767,82 @@ tbody tr.clickableRow:hover {
   }
 }
 
+/* ── Seasonal Maintenance Messages (Admin) ────────────────── */
+.seasonalGlobalDates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.seasonalDateLabel {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.seasonalGlobalDates select,
+.seasonalInlineDate select {
+  width: auto;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+.seasonalGlobalDates input,
+.seasonalInlineDate input {
+  width: 60px;
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+}
+
+.seasonalMsgCard {
+  border-radius: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.seasonalMsgCard.summer {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.seasonalMsgCard.winter {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+}
+
+.seasonalMsgHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.seasonalMsgHead h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.seasonalInlineDate {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
 
 

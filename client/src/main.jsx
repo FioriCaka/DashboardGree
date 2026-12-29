@@ -14,6 +14,7 @@ import Profile from "./views/Profile.jsx";
 import ResourcePage from "./views/ResourcePage.jsx";
 import ProductsTreePage from "./views/ProductsTreePage.jsx";
 import SendNotificationModal from "./views/SendNotificationModal.jsx";
+import SeasonalMessagesPage from "./views/SeasonalMessagesPage.jsx";
 import PlannerPage from "./views/PlannerPage.jsx";
 
 function getUserInitials(user) {
@@ -188,6 +189,8 @@ function App() {
           <SendNotificationModal
             onClose={() => setActive(availableModules[0]?.key ?? "sales")}
           />
+        ) : active === "seasonal_messages" ? (
+          <SeasonalMessagesPage />
         ) : (
           <ResourcePage module={activeModule} user={user} />
         )}

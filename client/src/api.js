@@ -102,6 +102,35 @@ export const resourceApi = {
       method: "POST",
       body: JSON.stringify({ rows }),
     }),
+  seasonalList: () => api("/seasonal-messages"),
+  seasonalCreate: (payload) =>
+    api("/seasonal-messages", { method: "POST", body: JSON.stringify(payload) }),
+  seasonalUpdate: (id, payload) =>
+    api(`/seasonal-messages/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  seasonalRemove: (id) => api(`/seasonal-messages/${id}`, { method: "DELETE" }),
+  seasonalBulkDates: (payload) =>
+    api("/seasonal-messages/bulk-dates", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  seasonalImportExcel: (rows) =>
+    api("/seasonal-messages/import-excel", {
+      method: "POST",
+      body: JSON.stringify({ rows }),
+    }),
+  seasonalSendNow: (id, season) =>
+    api(`/seasonal-messages/${id}/send-now`, {
+      method: "POST",
+      body: JSON.stringify({ season }),
+    }),
+  whatsappTest: (phone, text) =>
+    api("/whatsapp/test", {
+      method: "POST",
+      body: JSON.stringify({ phone, text }),
+    }),
 };
 
 export const productImageApi = {
