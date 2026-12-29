@@ -546,6 +546,31 @@ alter table client add column if not exists client_status varchar(40) not null d
 alter table client add column if not exists notes text;
 alter table client add column if not exists client_type varchar(40) not null default 'individual';
 alter table client add column if not exists must_change_password boolean not null default false;
+alter table client add column if not exists client_code varchar(40);
+alter table client add column if not exists purchases_count integer not null default 0;
+alter table client add column if not exists first_invoice_date date;
+alter table client add column if not exists last_invoice_date date;
+alter table client add column if not exists years_as_client numeric(6,2);
+alter table client add column if not exists maintenance_contract varchar(20) default 'No';
+alter table client add column if not exists products_bought text;
+alter table client add column if not exists system_classes text;
+alter table client add column if not exists residential_commercial varchar(80);
+alter table client add column if not exists final_use varchar(80);
+alter table client add column if not exists total_spent numeric(14,2) not null default 0;
+alter table client add column if not exists avg_purchase numeric(14,2) not null default 0;
+alter table client add column if not exists largest_invoice numeric(14,2) not null default 0;
+alter table client add column if not exists possible_reseller varchar(40);
+alter table client add column if not exists latest_warranty_end date;
+alter table client add column if not exists units_in_warranty integer not null default 0;
+alter table client add column if not exists next_maintenance_due date;
+alter table client add column if not exists next_maintenance_task varchar(255);
+alter table client add column if not exists upcoming_tasks_12m integer not null default 0;
+alter table client add column if not exists service_tickets_count integer not null default 0;
+alter table client add column if not exists segment_tag varchar(255);
+alter table client add column if not exists followup_priority varchar(40);
+alter table client add column if not exists preferred_technician varchar(190);
+alter table client add column if not exists loyalty_points integer not null default 0;
+create unique index if not exists idx_client_client_code on client(client_code) where client_code is not null;
 
 -- ─── SALES EXTENSIONS ────────────────────────────────────────────────────────
 

@@ -125,11 +125,14 @@ function Field({ field, value, form, lookups, onChange, t }) {
 
 	if (
 		field === "description" ||
+		field === "shortDescription" ||
 		field === "content" ||
 		field === "notes" ||
 		field === "experience" ||
 		field === "causes" ||
-		field === "action"
+		field === "action" ||
+		field === "productsBought" ||
+		field === "systemClasses"
 	) {
 		return (
 			<label>
@@ -142,7 +145,16 @@ function Field({ field, value, form, lookups, onChange, t }) {
 		);
 	}
 
-	if (["installation", "wifiEnabled", "heatingCooling", "isVisible"].includes(field)) {
+	if (
+		[
+			"installation",
+			"wifiEnabled",
+			"heatingCooling",
+			"isVisible",
+			"isFeatured",
+			"isAccessory",
+		].includes(field)
+	) {
 		return (
 			<label className="checkbox">
 				<input
@@ -230,9 +242,14 @@ function Field({ field, value, form, lookups, onChange, t }) {
 		);
 	}
 
+	const isDateField =
+		field.toLowerCase().includes("date") ||
+		field.endsWith("At") ||
+		["latestWarrantyEnd", "nextMaintenanceDue"].includes(field);
+
 	const type = field.toLowerCase().includes("password")
 		? "password"
-		: field.toLowerCase().includes("date") || field.endsWith("At")
+		: isDateField
 			? "date"
 			: field.toLowerCase().includes("price") ||
 				  [
@@ -245,12 +262,26 @@ function Field({ field, value, form, lookups, onChange, t }) {
 						"warrantyYears",
 						"areaSqm",
 						"rooms",
+						"purchasesCount",
+						"yearsAsClient",
+						"totalSpent",
+						"avgPurchase",
+						"largestInvoice",
+						"unitsInWarranty",
+						"upcomingTasks12m",
+						"serviceTicketsCount",
+						"loyaltyPoints",
 				  ].includes(field)
 				? "number"
 				: "text";
 
+	const displayValue =
+		isDateField && typeof value === "string" && value.includes("T")
+			? value.slice(0, 10)
+			: (value ?? "");
+
 	return (
-		<Input label={label} type={type} value={value ?? ""} onChange={onChange} />
+		<Input label={label} type={type} value={displayValue} onChange={onChange} />
 	);
 }
 
@@ -272,10 +303,6 @@ export default function ResourceForm({
 	async function submit(event) {
 		event.preventDefault();
 		setError("");
-		if (resource === "clients" && !String(form.phoneNumber ?? "").trim()) {
-			setError("Phone number is required.");
-			return;
-		}
 		try {
 			const payload = coercePayload(resource, form);
 			if (row.id) await resourceApi.update(resource, row.id, payload);

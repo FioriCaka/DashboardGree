@@ -96,6 +96,12 @@ export const resourceApi = {
   restore: (resource, id) =>
     api(`/${resource}/${id}/restore`, { method: "POST" }),
   lookups: () => api("/lookups"),
+  clientDetails: (id) => api(`/clients/${id}/details`),
+  importClientsExcel: (rows) =>
+    api("/clients/import-excel", {
+      method: "POST",
+      body: JSON.stringify({ rows }),
+    }),
 };
 
 export const productImageApi = {

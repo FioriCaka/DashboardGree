@@ -97,8 +97,6 @@ export function coercePayload(resource, form) {
 	if (resource === "news" && !payload.type) payload.type = "blog";
 	if (resource === "tasks" && !Array.isArray(payload.technicianIds))
 		payload.technicianIds = [];
-	if (resource === "products" && !Array.isArray(payload.environments))
-		payload.environments = [];
 	if (resource === "error_codes" && !payload.severity)
 		payload.severity = "medium";
 	return payload;

@@ -565,6 +565,39 @@ th {
   box-shadow: 0 1px 0 var(--line);
 }
 
+th.sortableTh {
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+th.sortableTh:hover {
+  background: #eff6ff;
+  color: var(--primary-dark);
+}
+
+th.sortableTh.is-sorted {
+  color: var(--primary);
+  background: #eff6ff;
+}
+
+.thContent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sortIndicator {
+  font-size: 11px;
+  opacity: 0.45;
+  line-height: 1;
+}
+
+th.sortableTh:hover .sortIndicator,
+th.sortableTh.is-sorted .sortIndicator {
+  opacity: 1;
+}
+
 .emptyStateCell {
   text-align: center;
   padding: 48px 16px !important;
@@ -576,7 +609,11 @@ th {
 .col-causes,
 .col-action,
 .col-notes,
-.col-address {
+.col-address,
+.col-products_bought,
+.col-system_classes,
+.col-next_maintenance_task,
+.col-segment_tag {
   white-space: normal !important;
   min-width: 220px;
   max-width: 360px;
@@ -2712,6 +2749,509 @@ select[multiple] {
   border: 1px solid var(--line);
   background: #fff;
   font-size: 0.85rem;
+}
+
+/* ── Products Tree View (Main Cat -> Subcat -> Product) ────── */
+.productsTreeLayout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) 1fr;
+  gap: 18px;
+  overflow: hidden;
+}
+
+.productsTreePane,
+.productsDetailPane {
+  min-height: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.productsTreeMeta {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-subtle);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.treeList {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.treeMainNode {
+  display: flex;
+  flex-direction: column;
+}
+
+.treeMainBtn,
+.treeSubBtn,
+.treeProductBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  border-radius: 9px;
+}
+
+.treeMainBtn {
+  padding: 10px 10px;
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.treeMainBtn:hover,
+.treeMainBtn.is-open {
+  background: var(--panel-subtle);
+}
+
+.treeSubList {
+  padding-left: 16px;
+  margin: 2px 0 6px 10px;
+  border-left: 1.5px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.treeSubBtn {
+  padding: 8px 10px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #334155;
+}
+
+.treeSubBtn:hover,
+.treeSubBtn.is-open {
+  background: #f1f5f9;
+  color: var(--text);
+}
+
+.treeProductList {
+  padding-left: 14px;
+  margin: 2px 0 6px 8px;
+  border-left: 1.5px solid #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.treeProductBtn {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.treeProductBtn:hover {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.treeProductBtn.active {
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.treeProductName {
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.treeProductMeta {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.treeNodeTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.treeChevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 0.16s ease;
+}
+
+.treeChevron.rotated {
+  transform: rotate(90deg);
+  color: var(--primary);
+}
+
+.treeCountBadge {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+}
+
+.treeCountBadge.subtle {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.productsTreeEmpty,
+.productsDetailEmpty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 36px;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: center;
+}
+
+.prodTextCard {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.prodTextHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-subtle);
+}
+
+.prodTextBreadcrumb {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--primary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.prodTextHeader h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.prodTextActions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.prodTextBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.prodTextSection h3 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  padding-bottom: 6px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.prodTextGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 18px;
+}
+
+.prodTextRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-subtle);
+  border: 1px solid #f1f5f9;
+}
+
+.prodTextLabel {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.prodTextValue {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.prodTextParagraph {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-line;
+}
+
+.prodTextList {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+@media (max-width: 960px) {
+  .productsTreeLayout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+}
+
+/* ── Client Detail Modal (4 Sections) ─────────────────────── */
+tbody tr.clickableRow {
+  cursor: pointer;
+}
+
+tbody tr.clickableRow:hover {
+  background: var(--primary-soft);
+}
+
+.clientDetailModal {
+  width: min(1040px, 96vw);
+  height: min(760px, 88vh);
+  max-height: 90vh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.clientModalHeader {
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.clientModalTitleBlock h2 {
+  margin: 6px 0 4px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.clientModalSubtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.clientModalBadges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.clientStatusPill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #ecfdf5;
+  color: #059669;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+
+.clientTabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 24px 0;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.clientTabs button {
+  border: 0;
+  border-bottom: 2.5px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.clientTabs button:hover {
+  color: var(--text);
+  background: var(--panel-subtle);
+}
+
+.clientTabs button.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  background: transparent;
+}
+
+.clientModalBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 24px;
+}
+
+.clientSectionsStack {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.clientKpiStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.clientKpiCard {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--panel-subtle);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clientKpiCard span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.clientKpiCard strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.clientSubTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.clientSubTable {
+  width: 100%;
+  min-width: 600px;
+  border-collapse: collapse;
+}
+
+.clientSubTable th,
+.clientSubTable td {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  border-bottom: 1px solid #f1f5f9;
+  white-space: nowrap;
+}
+
+.clientSubTable th {
+  position: static;
+  background: var(--panel-subtle);
+  font-size: 11px;
+}
+
+.sectionHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.sectionHeaderRow h3 {
+  margin: 0 !important;
+  padding-bottom: 0 !important;
+  border-bottom: 0 !important;
+}
+
+.sectionEditBtn {
+  padding: 5px 12px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.sectionEditForm {
+  background: var(--panel-subtle);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sectionEditGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.sectionEditSpanFull {
+  grid-column: 1 / -1;
+}
+
+.sectionEditActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 

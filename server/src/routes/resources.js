@@ -138,9 +138,19 @@ const users = resourceRouter({
 const clients = resourceRouter({
 	table: "client",
 	select:
-		"client.id, client.name, client.last_name, client.email, client.phone_number, client.address, client.nipt, client.city, client.contact_person, client.client_status, client.notes, client.client_type, client.must_change_password, client.role_id, roles.name as role, client.created_by, client.created_at, client.updated_at, client.deleted_at",
+		`client.id, client.client_code, client.name, client.last_name, client.email, client.phone_number,
+		 client.address, client.nipt, client.city, client.contact_person, client.client_status, client.notes,
+		 client.client_type, client.purchases_count, client.first_invoice_date, client.last_invoice_date,
+		 client.years_as_client, client.maintenance_contract, client.products_bought, client.system_classes,
+		 client.residential_commercial, client.final_use, client.total_spent, client.avg_purchase,
+		 client.largest_invoice, client.possible_reseller, client.latest_warranty_end, client.units_in_warranty,
+		 client.next_maintenance_due, client.next_maintenance_task, client.upcoming_tasks_12m,
+		 client.service_tickets_count, client.segment_tag, client.followup_priority, client.preferred_technician,
+		 client.loyalty_points, client.must_change_password, client.role_id, roles.name as role,
+		 client.created_by, client.created_at, client.updated_at, client.deleted_at`,
 	listJoins: "left join roles on roles.id = client.role_id",
 	searchColumns: [
+		"client.client_code",
 		"client.name",
 		"client.last_name",
 		"client.email",
@@ -148,8 +158,13 @@ const clients = resourceRouter({
 		"client.nipt",
 		"client.city",
 		"client.contact_person",
+		"client.products_bought",
+		"client.system_classes",
+		"client.segment_tag",
+		"client.preferred_technician",
 	],
 	writable: [
+		"clientCode",
 		"name",
 		"lastName",
 		"email",
@@ -161,6 +176,29 @@ const clients = resourceRouter({
 		"notes",
 		"clientType",
 		"nipt",
+		"purchasesCount",
+		"firstInvoiceDate",
+		"lastInvoiceDate",
+		"yearsAsClient",
+		"maintenanceContract",
+		"productsBought",
+		"systemClasses",
+		"residentialCommercial",
+		"finalUse",
+		"totalSpent",
+		"avgPurchase",
+		"largestInvoice",
+		"possibleReseller",
+		"latestWarrantyEnd",
+		"unitsInWarranty",
+		"nextMaintenanceDue",
+		"nextMaintenanceTask",
+		"upcomingTasks12m",
+		"serviceTicketsCount",
+		"segmentTag",
+		"followupPriority",
+		"preferredTechnician",
+		"loyaltyPoints",
 		"mustChangePassword",
 		"roleId",
 		"createdBy",
@@ -174,6 +212,7 @@ const clients = resourceRouter({
 		const roleId = payload.roleId ?? clientRole.rows[0]?.id ?? null;
 		return {
 			...payload,
+			lastName: payload.lastName ?? "",
 			roleId,
 			createdBy: payload.createdBy ?? req.user.id,
 			mustChangePassword: true,
@@ -218,34 +257,24 @@ const products = resourceRouter({
 	],
 	writable: [
 		"name",
+		"shortDescription",
 		"description",
 		"sku",
 		"model",
 		"categoryId",
 		"mainCategoryId",
 		"subcategoryId",
+		"productType",
+		"power",
+		"productTrait",
 		"price",
-		"oldPrice",
-		"image",
-		"mainImage",
+		"listPrice",
+		"priceRange",
 		"productCode",
 		"stock",
-		"inStore",
-		"inHand",
-		"btu",
-		"areaMm2",
-		"energyClass",
-		"seer",
-		"scop",
-		"wifiEnabled",
-		"heatingCooling",
-		"series",
-		"warrantyYears",
-		"installationPrice",
-		"maintenancePrice",
-		"manualUrl",
-		"environments",
+		"isFeatured",
 		"isVisible",
+		"isAccessory",
 	],
 	schema: schemas.product,
 });
@@ -529,13 +558,43 @@ sales.list = async (req, res, next) => {
 			) merged
 		`;
 
+		const allowedSalesSort = new Set([
+			"id",
+			"order_source",
+			"product_name",
+			"product_model",
+			"product_btu",
+			"product_type",
+			"quantity",
+			"unit_price",
+			"discount",
+			"total_price",
+			"status_label",
+			"payment_status",
+			"priority_label",
+			"seller_name",
+			"technician_name",
+			"installation_date",
+			"serial_number",
+			"warranty",
+			"created_at",
+		]);
+		const rawSortBy = String(req.query.sort_by ?? req.query.sortBy ?? "");
+		const sortDir =
+			String(req.query.sort_dir ?? req.query.sortDir ?? "asc").toLowerCase() === "desc"
+				? "desc"
+				: "asc";
+		const salesOrderSql = allowedSalesSort.has(rawSortBy)
+			? `merged.${rawSortBy} ${sortDir} nulls last, merged.id desc`
+			: "merged.created_at desc, merged.id desc";
+
 		const totalResult = await query(
 			`select count(*)::int as total ${baseSelect} ${whereSql}`,
 			params,
 		);
 		const result = await query(
 			`select merged.* ${baseSelect} ${whereSql}
-			 order by merged.created_at desc, merged.id desc
+			 order by ${salesOrderSql}
 			 limit $${params.length + 1} offset $${params.length + 2}`,
 			[...params, perPage, offset],
 		);
@@ -939,7 +998,282 @@ const errorCodes = resourceRouter({
 });
 
 mount("/users", users, [admin]);
+
+router.get("/clients/:id/details", staff, async (req, res, next) => {
+	try {
+		const clientId = req.params.id;
+		const clientRes = await query(
+			`select client.*, roles.name as role
+			 from client
+			 left join roles on roles.id = client.role_id
+			 where client.id = $1 and client.deleted_at is null`,
+			[clientId],
+		);
+		const clientRow = clientRes.rows[0];
+		if (!clientRow) throw notFound("Client not found");
+		const { password, remember_token, ...safeClient } = clientRow;
+
+		const safeQuery = (sql, params) =>
+			query(sql, params)
+				.then((r) => r.rows)
+				.catch(() => []);
+
+		const [salesRows, ordersRows, maintReqRows, inspectionRows, ticketRows, complaintRows] =
+			await Promise.all([
+				safeQuery(
+					`select sales.*, products.name as product_name, products.model as product_model,
+					        statuses.label as status_label, priorities.label as priority_label,
+					        u_seller.name as seller_name, u_tech.name as technician_name
+					 from sales
+					 left join products on products.id = sales.product_id
+					 left join statuses on statuses.id = sales.status_id
+					 left join priorities on priorities.id = sales.priority_id
+					 left join users u_seller on u_seller.id = sales.sold_by
+					 left join users u_tech on u_tech.id = sales.technician_id
+					 where sales.client_id = $1 and sales.deleted_at is null
+					 order by coalesce(sales.sold_at, sales.created_at) desc`,
+					[clientId],
+				),
+				safeQuery(
+					`select orders.id, orders.order_number, orders.status as status_label,
+					        orders.payment_method, orders.total as total_price, orders.discount,
+					        orders.preferred_installation_date as installation_date, orders.notes,
+					        orders.created_at,
+					        coalesce(string_agg(distinct oi.product_name, ', '), 'App Order') as product_name,
+					        coalesce(sum(oi.quantity), 0)::int as quantity
+					 from orders
+					 left join order_items oi on oi.order_id = orders.id
+					 where orders.client_id = $1 and orders.deleted_at is null
+					 group by orders.id
+					 order by orders.created_at desc`,
+					[clientId],
+				),
+				safeQuery(
+					`select id, kind, product_name, product_location, preferred_date,
+					        contact_name, contact_phone, notes, answers, status, created_at
+					 from maintenance_requests
+					 where client_id = $1
+					 order by created_at desc`,
+					[clientId],
+				),
+				safeQuery(
+					`select inspections.id, inspections.scheduled_at, inspections.status, inspections.notes,
+					        tasks.title as task_title, users.name as technician_name, inspections.created_at
+					 from inspections
+					 join tasks on tasks.id = inspections.task_id
+					 join sales on sales.id = tasks.sale_id
+					 left join users on users.id = inspections.technician_id
+					 where sales.client_id = $1 and inspections.deleted_at is null
+					 order by inspections.scheduled_at desc`,
+					[clientId],
+				),
+				safeQuery(
+					`select tickets.id, tickets.title, tickets.description, tickets.status,
+					        tickets.created_at, tickets.resolved_at,
+					        products.name as product_name, tech.name as technician_name
+					 from tickets
+					 left join products on products.id = tickets.product_id
+					 left join users tech on tech.id = tickets.assigned_to
+					 where tickets.client_id = $1 and tickets.deleted_at is null
+					 order by tickets.created_at desc`,
+					[clientId],
+				),
+				safeQuery(
+					`select complaints.id, complaints.title, complaints.description, complaints.location,
+					        complaints.created_at, statuses.label as status_label, priorities.label as priority_label
+					 from complaints
+					 left join statuses on statuses.id = complaints.status_id
+					 left join priorities on priorities.id = complaints.priority_id
+					 where complaints.client_id = $1 and complaints.deleted_at is null
+					 order by complaints.created_at desc`,
+					[clientId],
+				),
+			]);
+
+		const maintenanceRequests = maintReqRows.filter((r) => r.kind !== "service");
+		const serviceRequests = maintReqRows.filter((r) => r.kind === "service");
+
+		res.json({
+			data: {
+				client: safeClient,
+				sales: [
+					...salesRows.map((s) => ({ ...s, source: "sale" })),
+					...ordersRows.map((o) => ({ ...o, source: "app_order" })),
+				],
+				maintenance: {
+					requests: maintenanceRequests,
+					inspections: inspectionRows,
+				},
+				service: {
+					tickets: ticketRows,
+					requests: serviceRequests,
+					complaints: complaintRows,
+				},
+			},
+		});
+	} catch (error) {
+		next(error);
+	}
+});
+
 mount("/clients", clients, [staff]);
+
+const EXCEL_ERR_RE = /^#(NAME\?|REF!|VALUE!|N\/A|DIV\/0!|NUM!|NULL!)$/i;
+function cleanExcelStr(val) {
+	if (val === null || val === undefined) return null;
+	const s = String(val).trim();
+	return !s || EXCEL_ERR_RE.test(s) ? null : s;
+}
+function cleanExcelNum(val, fallback = null) {
+	if (val === null || val === undefined || val === "") return fallback;
+	if (typeof val === "number") return Number.isFinite(val) ? val : fallback;
+	const s = String(val).trim();
+	if (!s || EXCEL_ERR_RE.test(s)) return fallback;
+	const n = Number(s.replace(/,/g, ""));
+	return Number.isFinite(n) ? n : fallback;
+}
+function cleanExcelDate(val) {
+	const s = cleanExcelStr(val);
+	if (!s) return null;
+	if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+	const d = new Date(s);
+	return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+router.post("/clients/import-excel", admin, async (req, res, next) => {
+	try {
+		const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+		if (!rows.length) {
+			return res.status(422).json({ message: "No client rows provided." });
+		}
+
+		const roleRes = await query(
+			"select id from roles where name = 'client' limit 1",
+		);
+		const clientRoleId = roleRes.rows[0]?.id ?? null;
+		const defaultPasswordHash = await bcrypt.hash(
+			randomBytes(12).toString("base64url"),
+			10,
+		);
+
+		let imported = 0;
+		let skipped = 0;
+		let failed = 0;
+
+		for (const row of rows) {
+			const clientCode = cleanExcelStr(row.clientCode);
+			const name = cleanExcelStr(row.name);
+			if (!clientCode && !name) {
+				skipped++;
+				continue;
+			}
+			try {
+				const rawType = cleanExcelStr(row.clientType);
+				const clientType = rawType ? rawType.toLowerCase() : "individual";
+				await query(
+					`insert into client (
+						client_code, name, last_name, phone_number, client_type,
+						purchases_count, first_invoice_date, last_invoice_date, years_as_client,
+						maintenance_contract, products_bought, system_classes, residential_commercial,
+						final_use, total_spent, avg_purchase, largest_invoice, possible_reseller,
+						latest_warranty_end, units_in_warranty, next_maintenance_due, next_maintenance_task,
+						upcoming_tasks_12m, service_tickets_count, segment_tag, followup_priority,
+						email, address, preferred_technician, loyalty_points, notes,
+						role_id, created_by, password, must_change_password
+					) values (
+						$1, $2, '', $3, $4,
+						$5, $6, $7, $8,
+						$9, $10, $11, $12,
+						$13, $14, $15, $16, $17,
+						$18, $19, $20, $21,
+						$22, $23, $24, $25,
+						$26, $27, $28, $29, $30,
+						$31, $32, $33, true
+					)
+					on conflict (client_code) where client_code is not null do update set
+						name = excluded.name,
+						phone_number = coalesce(excluded.phone_number, client.phone_number),
+						client_type = excluded.client_type,
+						purchases_count = excluded.purchases_count,
+						first_invoice_date = excluded.first_invoice_date,
+						last_invoice_date = excluded.last_invoice_date,
+						years_as_client = excluded.years_as_client,
+						maintenance_contract = excluded.maintenance_contract,
+						products_bought = excluded.products_bought,
+						system_classes = excluded.system_classes,
+						residential_commercial = excluded.residential_commercial,
+						final_use = excluded.final_use,
+						total_spent = excluded.total_spent,
+						avg_purchase = excluded.avg_purchase,
+						largest_invoice = excluded.largest_invoice,
+						possible_reseller = excluded.possible_reseller,
+						latest_warranty_end = excluded.latest_warranty_end,
+						units_in_warranty = excluded.units_in_warranty,
+						next_maintenance_due = excluded.next_maintenance_due,
+						next_maintenance_task = excluded.next_maintenance_task,
+						upcoming_tasks_12m = excluded.upcoming_tasks_12m,
+						service_tickets_count = excluded.service_tickets_count,
+						segment_tag = excluded.segment_tag,
+						followup_priority = excluded.followup_priority,
+						email = coalesce(excluded.email, client.email),
+						address = coalesce(excluded.address, client.address),
+						preferred_technician = coalesce(excluded.preferred_technician, client.preferred_technician),
+						loyalty_points = excluded.loyalty_points,
+						notes = coalesce(excluded.notes, client.notes),
+						deleted_at = null,
+						updated_at = now()`,
+					[
+						clientCode,
+						name ?? clientCode,
+						cleanExcelStr(row.phoneNumber),
+						clientType,
+						Math.round(cleanExcelNum(row.purchasesCount, 0) ?? 0),
+						cleanExcelDate(row.firstInvoiceDate),
+						cleanExcelDate(row.lastInvoiceDate),
+						cleanExcelNum(row.yearsAsClient, null),
+						cleanExcelStr(row.maintenanceContract) ?? "No",
+						cleanExcelStr(row.productsBought),
+						cleanExcelStr(row.systemClasses),
+						cleanExcelStr(row.residentialCommercial),
+						cleanExcelStr(row.finalUse),
+						cleanExcelNum(row.totalSpent, 0) ?? 0,
+						cleanExcelNum(row.avgPurchase, 0) ?? 0,
+						cleanExcelNum(row.largestInvoice, 0) ?? 0,
+						cleanExcelStr(row.possibleReseller),
+						cleanExcelDate(row.latestWarrantyEnd),
+						Math.round(cleanExcelNum(row.unitsInWarranty, 0) ?? 0),
+						cleanExcelDate(row.nextMaintenanceDue),
+						cleanExcelStr(row.nextMaintenanceTask),
+						Math.round(cleanExcelNum(row.upcomingTasks12m, 0) ?? 0),
+						Math.round(cleanExcelNum(row.serviceTicketsCount, 0) ?? 0),
+						cleanExcelStr(row.segmentTag),
+						cleanExcelStr(row.followupPriority),
+						cleanExcelStr(row.email),
+						cleanExcelStr(row.address),
+						cleanExcelStr(row.preferredTechnician),
+						Math.round(cleanExcelNum(row.loyaltyPoints, 0) ?? 0),
+						cleanExcelStr(row.notes),
+						clientRoleId,
+						req.user.id,
+						defaultPasswordHash,
+					],
+				);
+				imported++;
+			} catch {
+				failed++;
+			}
+		}
+
+		res.json({
+			message: `Imported ${imported} clients${skipped ? `, skipped ${skipped}` : ""}${failed ? `, failed ${failed}` : ""}.`,
+			imported,
+			skipped,
+			failed,
+		});
+	} catch (error) {
+		next(error);
+	}
+});
 mount("/categories", categories, [staff]);
 mount("/main-categories", mainCategories, { read: [], write: [staff] });
 mount("/subcategories", subcategories, { read: [], write: [staff] });

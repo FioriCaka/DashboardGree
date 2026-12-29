@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Plus from "lucide-react/dist/esm/icons/plus.js";
 import Search from "lucide-react/dist/esm/icons/search.js";
 import Settings from "lucide-react/dist/esm/icons/settings.js";
@@ -11,6 +11,7 @@ import { useLang } from "../LangContext.jsx";
 import { formatLabel, formatValue } from "../utils.js";
 import CategoryManagementModal from "./CategoryManagementModal.jsx";
 import ProductDetailModal from "./ProductDetailModal.jsx";
+import ClientDetailModal from "./ClientDetailModal.jsx";
 import ResourceForm from "./ResourceForm.jsx";
 
 export default function ResourcePage({ module, user }) {
@@ -21,20 +22,40 @@ export default function ResourcePage({ module, user }) {
 	const [search, setSearch] = useState("");
 	const [page, setPage] = useState(1);
 	const [perPage, setPerPage] = useState(15);
+	const [sortBy, setSortBy] = useState("");
+	const [sortDir, setSortDir] = useState("asc");
 	const [editing, setEditing] = useState(null);
 	const [viewingProduct, setViewingProduct] = useState(null);
+	const [viewingClient, setViewingClient] = useState(null);
 	const [viewingPhotos, setViewingPhotos] = useState(null);
 	const [managingCategories, setManagingCategories] = useState(false);
 	const [loading, setLoading] = useState(false);
+	const [importing, setImporting] = useState(false);
+	const [importMessage, setImportMessage] = useState("");
 	const [error, setError] = useState("");
+	const excelInputRef = useRef(null);
 
-	async function load(targetPage = page, targetPerPage = perPage) {
+	async function load(
+		targetPage = page,
+		targetPerPage = perPage,
+		targetSortBy = sortBy,
+		targetSortDir = sortDir,
+	) {
 		if (!module?.key) return;
 		setError("");
 		setLoading(true);
 		try {
+			const queryParams = {
+				search,
+				page: targetPage,
+				per_page: targetPerPage,
+			};
+			if (targetSortBy) {
+				queryParams.sort_by = targetSortBy;
+				queryParams.sort_dir = targetSortDir;
+			}
 			const [list, lookupData] = await Promise.all([
-				resourceApi.list(module.key, { search, page: targetPage, per_page: targetPerPage }),
+				resourceApi.list(module.key, queryParams),
 				module.key === "reports" ? Promise.resolve({}) : resourceApi.lookups(),
 			]);
 			setRows(list.data ?? []);
@@ -49,17 +70,63 @@ export default function ResourcePage({ module, user }) {
 
 	useEffect(() => {
 		setPage(1);
-		load(1, perPage);
+		setSortBy("");
+		setSortDir("asc");
+		load(1, perPage, "", "asc");
 	}, [module?.key]);
 
 	useEffect(() => {
-		load(page, perPage);
-	}, [page, perPage]);
+		load(page, perPage, sortBy, sortDir);
+	}, [page, perPage, sortBy, sortDir]);
 
 	function handleSearchSubmit() {
 		setPage(1);
-		load(1, perPage);
+		load(1, perPage, sortBy, sortDir);
 	}
+
+	function handleSort(column) {
+		if (sortBy === column) {
+			setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+		} else {
+			setSortBy(column);
+			setSortDir("asc");
+		}
+		setPage(1);
+	}
+
+	const displayedRows = React.useMemo(() => {
+		if (!sortBy) return rows;
+		const copy = [...rows];
+		copy.sort((a, b) => {
+			const av = a?.[sortBy];
+			const bv = b?.[sortBy];
+			const aEmpty = av === null || av === undefined || av === "";
+			const bEmpty = bv === null || bv === undefined || bv === "";
+			if (aEmpty && bEmpty) return 0;
+			if (aEmpty) return 1;
+			if (bEmpty) return -1;
+			const aNum = Number(av);
+			const bNum = Number(bv);
+			let cmp;
+			if (
+				typeof av !== "boolean" &&
+				typeof bv !== "boolean" &&
+				!Number.isNaN(aNum) &&
+				!Number.isNaN(bNum) &&
+				String(av).trim() !== "" &&
+				String(bv).trim() !== ""
+			) {
+				cmp = aNum - bNum;
+			} else {
+				cmp = String(av).localeCompare(String(bv), undefined, {
+					numeric: true,
+					sensitivity: "base",
+				});
+			}
+			return sortDir === "desc" ? -cmp : cmp;
+		});
+		return copy;
+	}, [rows, sortBy, sortDir]);
 
 	function rowResource(row) {
 		if (module.key === "sales" && row?.row_origin === "orders") return "orders";
@@ -75,6 +142,104 @@ export default function ResourcePage({ module, user }) {
 			load(page, perPage);
 		} catch (err) {
 			setError(err.message || "Failed to delete item.");
+		}
+	}
+
+	async function handleClientsExcelUpload(event) {
+		const file = event.target.files?.[0];
+		event.target.value = "";
+		if (!file) return;
+		setError("");
+		setImportMessage("");
+		setImporting(true);
+		try {
+			const XLSX = await import("xlsx");
+			const buffer = await file.arrayBuffer();
+			const wb = XLSX.read(buffer, { type: "array", cellDates: false });
+			const sheetName = wb.SheetNames.includes("Klientet")
+				? "Klientet"
+				: wb.SheetNames[0];
+			const ws = wb.Sheets[sheetName];
+			const rawRows = XLSX.utils.sheet_to_json(ws, {
+				header: 1,
+				defval: null,
+				raw: true,
+			});
+
+			const formatCellDate = (val) => {
+				if (val === null || val === undefined || val === "") return null;
+				if (typeof val === "number" && val > 20000 && val < 80000) {
+					const parsed = XLSX.SSF.parse_date_code(val);
+					if (parsed?.y && parsed?.m && parsed?.d) {
+						return `${parsed.y}-${String(parsed.m).padStart(2, "0")}-${String(parsed.d).padStart(2, "0")}`;
+					}
+				}
+				return String(val).trim();
+			};
+
+			// Detect header row (row 0 or row 1 when row 0 is a group banner)
+			let startIdx = 1;
+			if (
+				rawRows.length > 1 &&
+				String(rawRows[1]?.[0] ?? "")
+					.toLowerCase()
+					.includes("client id")
+			) {
+				startIdx = 2;
+			}
+
+			const parsedRows = [];
+			for (let i = startIdx; i < rawRows.length; i++) {
+				const r = rawRows[i];
+				if (!r || (!r[0] && !r[1])) continue;
+				parsedRows.push({
+					clientCode: r[0],
+					name: r[1],
+					phoneNumber: r[2],
+					clientType: r[3],
+					purchasesCount: r[4],
+					firstInvoiceDate: formatCellDate(r[5]),
+					lastInvoiceDate: formatCellDate(r[6]),
+					yearsAsClient: r[7],
+					maintenanceContract: r[8],
+					productsBought: r[9],
+					systemClasses: r[10],
+					residentialCommercial: r[11],
+					finalUse: r[12],
+					totalSpent: r[13],
+					avgPurchase: r[14],
+					largestInvoice: r[15],
+					possibleReseller: r[16],
+					latestWarrantyEnd: formatCellDate(r[17]),
+					unitsInWarranty: r[18],
+					nextMaintenanceDue: formatCellDate(r[19]),
+					nextMaintenanceTask: r[20],
+					upcomingTasks12m: r[21],
+					serviceTicketsCount: r[22],
+					segmentTag: r[23],
+					followupPriority: r[24],
+					email: r[25],
+					address: r[26],
+					preferredTechnician: r[27],
+					loyaltyPoints: r[28],
+					notes: r[29],
+				});
+			}
+
+			if (!parsedRows.length) {
+				throw new Error("No client rows found in the Excel file.");
+			}
+
+			const result = await resourceApi.importClientsExcel(parsedRows);
+			setImportMessage(
+				result.message ?? `Imported ${result.imported ?? parsedRows.length} clients.`,
+			);
+			setPage(1);
+			await load(1, perPage);
+		} catch (err) {
+			setError(err.message || "Failed to import clients Excel.");
+		} finally {
+			setImporting(false);
 		}
 	}
 
@@ -108,6 +273,30 @@ export default function ResourcePage({ module, user }) {
 						{t("categories")}
 					</button>
 				)}
+				{module.key === "clients" && user?.role === "admin" && (
+					<>
+						<input
+							ref={excelInputRef}
+							type="file"
+							accept=".xlsx,.xls,.csv"
+							style={{ display: "none" }}
+							onChange={handleClientsExcelUpload}
+						/>
+						<button
+							type="button"
+							disabled={importing}
+							onClick={() => excelInputRef.current?.click()}
+							style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}
+						>
+							<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+								<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+								<polyline points="17 8 12 3 7 8" />
+								<line x1="12" y1="3" x2="12" y2="15" />
+							</svg>
+							{importing ? "Importing..." : "Upload Excel"}
+						</button>
+					</>
+				)}
 				{formFields[module.key] && (
 					<button className="primary" onClick={() => setEditing({})}>
 						<Plus size={18} />
@@ -116,17 +305,31 @@ export default function ResourcePage({ module, user }) {
 				)}
 			</div>
 
+			{importMessage && <p className="success">{importMessage}</p>}
 			{error && <p className="error">{error}</p>}
 
 			<div className="tableWrap">
 				<table>
 					<thead>
 						<tr>
-							{module.columns.map((column) => (
-								<th key={column} className={`col-${column}`}>
-									{t(column) !== column ? t(column) : formatLabel(column)}
-								</th>
-							))}
+							{module.columns.map((column) => {
+								const isSorted = sortBy === column;
+								return (
+									<th
+										key={column}
+										className={`col-${column} sortableTh${isSorted ? " is-sorted" : ""}`}
+										onClick={() => handleSort(column)}
+										title="Click to sort"
+									>
+										<span className="thContent">
+											<span>{t(column) !== column ? t(column) : formatLabel(column)}</span>
+											<span className="sortIndicator" aria-hidden="true">
+												{isSorted ? (sortDir === "asc" ? "↑" : "↓") : "↕"}
+											</span>
+										</span>
+									</th>
+								);
+							})}
 							{formFields[module.key] && <th>{t("actions")}</th>}
 						</tr>
 					</thead>
@@ -140,7 +343,7 @@ export default function ResourcePage({ module, user }) {
 									{t("loading")}
 								</td>
 							</tr>
-						) : rows.length === 0 ? (
+						) : displayedRows.length === 0 ? (
 							<tr>
 								<td
 									colSpan={module.columns.length + (formFields[module.key] ? 1 : 0)}
@@ -149,8 +352,16 @@ export default function ResourcePage({ module, user }) {
 									No records found.
 								</td>
 							</tr>
-						) : rows.map((row) => (
-							<tr key={`${row.row_origin ?? module.key}-${row.id}`}>
+						) : displayedRows.map((row) => (
+							<tr
+								key={`${row.row_origin ?? module.key}-${row.id}`}
+								className={module.key === "clients" ? "clickableRow" : ""}
+								onClick={
+									module.key === "clients"
+										? () => setViewingClient(row)
+										: undefined
+								}
+							>
 								{module.columns.map((column) => (
 									<td key={column} className={`col-${column}`}>
 										{column === "photos" ? (
@@ -211,7 +422,15 @@ export default function ResourcePage({ module, user }) {
 									</td>
 								))}
 								{formFields[module.key] && (
-									<td className="actions">
+									<td
+										className="actions"
+										onClick={(e) => e.stopPropagation()}
+									>
+										{module.key === "clients" && (
+											<button onClick={() => setViewingClient(row)}>
+												{t("view")}
+											</button>
+										)}
 										{module.key === "products" && (
 											<button onClick={() => setViewingProduct(row)}>
 												{t("view")}
@@ -347,6 +566,13 @@ export default function ResourcePage({ module, user }) {
 						setViewingProduct(null);
 						load();
 					}}
+				/>
+			)}
+			{viewingClient && (
+				<ClientDetailModal
+					row={viewingClient}
+					onClose={() => setViewingClient(null)}
+					onUpdated={() => load(page, perPage, sortBy, sortDir)}
 				/>
 			)}
 			{viewingPhotos && (

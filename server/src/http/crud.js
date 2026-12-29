@@ -70,6 +70,8 @@ export function resourceRouter(config) {
 		"role_id",
 		"type",
 		"is_visible",
+		"created_at",
+		"updated_at",
 	]);
 
 	async function list(req, res, next) {
@@ -84,7 +86,19 @@ export function resourceRouter(config) {
 				);
 			}
 			for (const [key, val] of Object.entries(req.query)) {
-				if (["page", "per_page", "perPage", "search"].includes(key)) continue;
+				if (
+					[
+						"page",
+						"per_page",
+						"perPage",
+						"search",
+						"sort_by",
+						"sortBy",
+						"sort_dir",
+						"sortDir",
+					].includes(key)
+				)
+					continue;
 				if (val !== undefined && val !== null && val !== "") {
 					const snakeKey = toSnake(key);
 					if (
@@ -98,13 +112,26 @@ export function resourceRouter(config) {
 					where.push(`${table}.${snakeKey} = $${params.length}`);
 				}
 			}
+			const rawSortBy = req.query.sort_by ?? req.query.sortBy;
+			const rawSortDir = String(req.query.sort_dir ?? req.query.sortDir ?? "asc").toLowerCase();
+			const sortDir = rawSortDir === "desc" ? "desc" : "asc";
+			let effectiveOrderBy = orderBy;
+			if (rawSortBy) {
+				const snakeSort = toSnake(String(rawSortBy));
+				if (
+					/^[a-z][a-z0-9_]*$/.test(snakeSort) &&
+					filterableColumns.has(snakeSort)
+				) {
+					effectiveOrderBy = `${table}.${snakeSort} ${sortDir} nulls last, ${table}.${id} desc`;
+				}
+			}
 			const whereSql = where.length ? `where ${where.join(" and ")}` : "";
 			const totalResult = await query(
 				`select count(distinct ${table}.${id})::int as total from ${table} ${listJoins} ${whereSql}`,
 				params,
 			);
 			const result = await query(
-				`select ${select} from ${table} ${listJoins} ${whereSql} ${groupBy} order by ${orderBy} limit $${params.length + 1} offset $${params.length + 2}`,
+				`select ${select} from ${table} ${listJoins} ${whereSql} ${groupBy} order by ${effectiveOrderBy} limit $${params.length + 1} offset $${params.length + 2}`,
 				[...params, perPage, offset],
 			);
 			res.json({
@@ -254,10 +281,14 @@ export const schemas = {
 		),
 	}),
 	client: z.object({
+		clientCode: z.string().optional().nullable(),
 		name: z.string().min(1),
-		lastName: z.string().min(1),
-		email: z.string().email().optional().nullable(),
-		phoneNumber: z.string().trim().min(1),
+		lastName: z.string().optional().nullable().default(""),
+		email: z.preprocess(
+			(value) => (value === "" || value === undefined ? null : value),
+			z.string().email().nullable().optional(),
+		),
+		phoneNumber: z.string().trim().optional().nullable(),
 		address: z.string().optional().nullable(),
 		city: z.string().optional().nullable(),
 		contactPerson: z.string().optional().nullable(),
@@ -265,6 +296,29 @@ export const schemas = {
 		notes: z.string().optional().nullable(),
 		clientType: z.string().default("individual"),
 		nipt: z.string().optional().nullable(),
+		purchasesCount: optionalNullableNumber(),
+		firstInvoiceDate: z.string().optional().nullable(),
+		lastInvoiceDate: z.string().optional().nullable(),
+		yearsAsClient: optionalNullableNumber(),
+		maintenanceContract: z.string().optional().nullable(),
+		productsBought: z.string().optional().nullable(),
+		systemClasses: z.string().optional().nullable(),
+		residentialCommercial: z.string().optional().nullable(),
+		finalUse: z.string().optional().nullable(),
+		totalSpent: optionalNullableNumber(),
+		avgPurchase: optionalNullableNumber(),
+		largestInvoice: optionalNullableNumber(),
+		possibleReseller: z.string().optional().nullable(),
+		latestWarrantyEnd: z.string().optional().nullable(),
+		unitsInWarranty: optionalNullableNumber(),
+		nextMaintenanceDue: z.string().optional().nullable(),
+		nextMaintenanceTask: z.string().optional().nullable(),
+		upcomingTasks12m: optionalNullableNumber(),
+		serviceTicketsCount: optionalNullableNumber(),
+		segmentTag: z.string().optional().nullable(),
+		followupPriority: z.string().optional().nullable(),
+		preferredTechnician: z.string().optional().nullable(),
+		loyaltyPoints: optionalNullableNumber(),
 		roleId: optionalNullableNumber(),
 		createdBy: optionalNullableNumber(),
 		mustChangePassword: z.coerce.boolean().optional(),
@@ -275,33 +329,24 @@ export const schemas = {
 	}),
 	product: z.object({
 		name: z.string().min(1),
+		shortDescription: z.string().optional().nullable(),
 		description: z.string().optional().nullable(),
 		sku: z.string().min(1),
 		model: z.string().optional().nullable(),
 		categoryId: optionalNullableNumber(),
 		mainCategoryId: optionalNullableNumber(),
 		subcategoryId: optionalNullableNumber(),
-		environments: z.array(z.string()).optional().default([]),
+		productType: z.string().optional().nullable(),
+		power: z.string().optional().nullable(),
+		productTrait: z.string().optional().nullable(),
 		price: z.coerce.number().default(0),
-		oldPrice: optionalNullableNumber(),
-		image: z.string().optional().nullable(),
-		mainImage: z.string().optional().nullable(),
-		productCode: z.string().optional().nullable(),
+		listPrice: optionalNullableNumber(),
+		priceRange: z.string().optional().nullable(),
 		stock: z.coerce.number().int().default(0),
-		inStore: z.coerce.number().int().default(0),
-		inHand: z.coerce.number().int().default(0),
-		btu: optionalNullableNumber(),
-		areaMm2: optionalNullableNumber(),
-		energyClass: z.string().optional().nullable(),
-		seer: z.string().optional().nullable(),
-		scop: z.string().optional().nullable(),
-		wifiEnabled: z.coerce.boolean().optional(),
-		heatingCooling: z.coerce.boolean().optional(),
-		series: z.string().optional().nullable(),
-		warrantyYears: z.coerce.number().int().optional(),
-		installationPrice: z.coerce.number().optional(),
-		maintenancePrice: z.coerce.number().optional(),
-		manualUrl: z.string().optional().nullable(),
+		productCode: z.string().optional().nullable(),
+		isFeatured: z.coerce.boolean().optional(),
+		isVisible: z.coerce.boolean().optional(),
+		isAccessory: z.coerce.boolean().optional(),
 	}),
 	category: z.object({
 		name: z.string().min(1),
