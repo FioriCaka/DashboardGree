@@ -12,6 +12,7 @@ import { formatLabel, formatValue } from "../utils.js";
 import CategoryManagementModal from "./CategoryManagementModal.jsx";
 import ProductDetailModal from "./ProductDetailModal.jsx";
 import ClientDetailModal from "./ClientDetailModal.jsx";
+import SalesOrderFormModal from "./SalesOrderFormModal.jsx";
 import ResourceForm from "./ResourceForm.jsx";
 
 export default function ResourcePage({ module, user }) {
@@ -300,7 +301,7 @@ export default function ResourcePage({ module, user }) {
 				{formFields[module.key] && (
 					<button className="primary" onClick={() => setEditing({})}>
 						<Plus size={18} />
-						{t("add")}
+						{module.key === "sales" ? "Fletë Porosi" : t("add")}
 					</button>
 				)}
 			</div>
@@ -355,11 +356,18 @@ export default function ResourcePage({ module, user }) {
 						) : displayedRows.map((row) => (
 							<tr
 								key={`${row.row_origin ?? module.key}-${row.id}`}
-								className={module.key === "clients" ? "clickableRow" : ""}
+								className={
+									module.key === "clients" ||
+									(module.key === "sales" && row.row_origin !== "orders")
+										? "clickableRow"
+										: ""
+								}
 								onClick={
 									module.key === "clients"
 										? () => setViewingClient(row)
-										: undefined
+										: module.key === "sales" && row.row_origin !== "orders"
+											? () => setEditing({ ...row, _resource: "sales" })
+											: undefined
 								}
 							>
 								{module.columns.map((column) => (
@@ -414,6 +422,30 @@ export default function ResourcePage({ module, user }) {
 											<span className={`badge severity-${row.severity ?? "medium"}`}>
 												{row.severity === "high" ? "High" : row.severity === "low" ? "Low" : "Medium"}
 											</span>
+										) : column === "payment_status" ? (
+											row.payment_status ? (
+												<span className={`badge payment-${row.payment_status}`}>
+													{row.payment_status === "paid"
+														? "Paguar"
+														: row.payment_status === "partial"
+															? "Pjesërisht"
+															: "Pa paguar"}
+												</span>
+											) : (
+												<span className="muted">—</span>
+											)
+										) : column === "total_price" ? (
+											row.total_price != null ? (
+												<strong>{Number(row.total_price).toLocaleString()} ALL</strong>
+											) : (
+												<span className="muted">—</span>
+											)
+										) : column === "sold_at" || column === "installation_date" ? (
+											row[column] ? (
+												new Date(row[column]).toLocaleDateString()
+											) : (
+												<span className="muted">—</span>
+											)
 										) : column === "code" ? (
 											<strong className="codeBadge">{row.code}</strong>
 										) : (
@@ -534,19 +566,31 @@ export default function ResourcePage({ module, user }) {
 				</div>
 			</div>
 
-			{editing && (
-				<ResourceForm
-					resource={editing?._resource ?? module.key}
-					row={editing}
-					user={user}
-					lookups={lookups}
-					onClose={() => setEditing(null)}
-					onSaved={() => {
-						setEditing(null);
-						load();
-					}}
-				/>
-			)}
+			{editing &&
+				((editing?._resource ?? module.key) === "sales" ? (
+					<SalesOrderFormModal
+						row={editing}
+						user={user}
+						lookups={lookups}
+						onClose={() => setEditing(null)}
+						onSaved={() => {
+							setEditing(null);
+							load(page, perPage, sortBy, sortDir);
+						}}
+					/>
+				) : (
+					<ResourceForm
+						resource={editing?._resource ?? module.key}
+						row={editing}
+						user={user}
+						lookups={lookups}
+						onClose={() => setEditing(null)}
+						onSaved={() => {
+							setEditing(null);
+							load(page, perPage, sortBy, sortDir);
+						}}
+					/>
+				))}
 			{managingCategories && (
 				<CategoryManagementModal
 					onClose={() => setManagingCategories(false)}

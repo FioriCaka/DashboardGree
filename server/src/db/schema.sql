@@ -584,6 +584,14 @@ alter table sales add column if not exists installation_date date;
 alter table sales add column if not exists serial_number varchar(100);
 alter table sales add column if not exists notes text;
 alter table sales add column if not exists warranty_doc_url varchar(500);
+alter table sales add column if not exists system_notes text;
+alter table sales add column if not exists system_value numeric(12,2) not null default 0;
+alter table sales add column if not exists prepayment numeric(12,2) not null default 0;
+alter table sales add column if not exists transport_price numeric(12,2) not null default 0;
+alter table sales add column if not exists installation_time varchar(40);
+alter table sales add column if not exists technician_name_custom varchar(190);
+alter table sales add column if not exists fiscal_invoice_number varchar(100);
+alter table sales add column if not exists referral_detail varchar(190);
 alter table warranties add column if not exists warranty_doc_url varchar(500);
 
 -- Website compatibility fields for the shared product catalog.
