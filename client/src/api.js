@@ -131,6 +131,8 @@ export const resourceApi = {
       method: "POST",
       body: JSON.stringify({ phone, text }),
     }),
+  auditLogs: (params = {}) =>
+    api(`/audit-logs?${new URLSearchParams(params)}`),
 };
 
 export const productImageApi = {

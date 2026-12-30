@@ -623,6 +623,8 @@ export default function ResourcePage({ module, user }) {
 			{viewingClient && (
 				<ClientDetailModal
 					row={viewingClient}
+					user={user}
+					lookups={lookups}
 					onClose={() => setViewingClient(null)}
 					onUpdated={() => load(page, perPage, sortBy, sortDir)}
 				/>

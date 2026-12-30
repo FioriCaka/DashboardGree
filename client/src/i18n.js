@@ -13,6 +13,7 @@ const en = {
 	news: "News & Blogs",
 	reports: "Reports",
 	seasonal_messages: "Seasonal Messages",
+	audit_logs: "Activity Logs",
 	error_codes: "Error Codes",
 
 	// ── Navigation / Shell ───────────────────────────────────────────────────────
@@ -319,6 +320,7 @@ const sq = {
 	news: "Lajme & Blog",
 	reports: "Raportet",
 	seasonal_messages: "Këshilla Sezonale",
+	audit_logs: "Historiku i Ndryshimeve",
 	error_codes: "Kodet e Gabimit",
 
 	// ── Navigation / Shell ───────────────────────────────────────────────────────

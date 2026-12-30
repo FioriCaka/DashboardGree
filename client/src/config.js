@@ -162,6 +162,13 @@ export const modules = [
 		columns: [],
 	},
 	{
+		key: "audit_logs",
+		label: "Activity Logs",
+		icon: FileText,
+		roles: ["admin"],
+		columns: [],
+	},
+	{
 		key: "reports",
 		label: "Reports",
 		icon: FileText,

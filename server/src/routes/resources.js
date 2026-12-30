@@ -15,6 +15,7 @@ import {
 import { notFound } from "../http/errors.js";
 import { requireRoles } from "../auth.js";
 import { config } from "../config.js";
+import { logAudit } from "../audit.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsRoot = path.join(__dirname, "..", "..", config.uploadDir);
@@ -1342,6 +1343,13 @@ router.post("/clients/import-excel", admin, async (req, res, next) => {
 			skipped,
 			failed,
 		});
+		await logAudit({
+			req,
+			module: "clients",
+			action: "import",
+			recordLabel: `Excel import (${imported} clients)`,
+			changes: { imported, skipped, failed },
+		});
 	} catch (error) {
 		next(error);
 	}
@@ -1360,6 +1368,68 @@ mount("/complaints", complaints, [ops]);
 mount("/projects", projects, [ops]);
 mount("/error-codes", errorCodes, { read: [], write: [admin] });
 mount("/error_codes", errorCodes, { read: [], write: [admin] });
+
+router.get("/audit-logs", admin, async (req, res, next) => {
+	try {
+		const { page, perPage, offset } = parsePagination(req);
+		const params = [];
+		const where = [];
+
+		if (req.query.module && req.query.module !== "all") {
+			params.push(String(req.query.module));
+			where.push(`module = $${params.length}`);
+		}
+		if (req.query.action && req.query.action !== "all") {
+			params.push(String(req.query.action));
+			where.push(`action = $${params.length}`);
+		}
+		if (String(req.query.exclude_admins) === "true") {
+			where.push(`coalesce(lower(user_role), '') <> 'admin'`);
+		}
+		if (req.query.search) {
+			params.push(`%${String(req.query.search).toLowerCase()}%`);
+			where.push(
+				`(lower(coalesce(user_name, '')) like $${params.length}
+				  or lower(coalesce(record_label, '')) like $${params.length}
+				  or lower(coalesce(module, '')) like $${params.length}
+				  or lower(coalesce(changes::text, '')) like $${params.length})`,
+			);
+		}
+
+		const whereSql = where.length ? `where ${where.join(" and ")}` : "";
+		const countFilterForTabs =
+			String(req.query.exclude_admins) === "true"
+				? `where coalesce(lower(user_role), '') <> 'admin'`
+				: "";
+
+		const [totalRes, rowsRes, tabCountsRes] = await Promise.all([
+			query(`select count(*)::int as total from audit_logs ${whereSql}`, params),
+			query(
+				`select * from audit_logs ${whereSql}
+				 order by created_at desc, id desc
+				 limit $${params.length + 1} offset $${params.length + 2}`,
+				[...params, perPage, offset],
+			),
+			query(
+				`select module, count(*)::int as count
+				 from audit_logs ${countFilterForTabs}
+				 group by module`,
+			),
+		]);
+
+		const tabCounts = Object.fromEntries(
+			tabCountsRes.rows.map((r) => [r.module, r.count]),
+		);
+
+		res.json({
+			data: rowsRes.rows,
+			meta: { page, per_page: perPage, total: totalRes.rows[0].total },
+			tab_counts: tabCounts,
+		});
+	} catch (error) {
+		next(error);
+	}
+});
 
 router.post("/upload-warranty", staff, (req, res, next) => {
 	uploadWarrantyDoc(req, res, (err) => {

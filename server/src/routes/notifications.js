@@ -13,6 +13,7 @@ import {
 	sendWhatsAppBulk,
 	sendWhatsAppMessage,
 } from "../whatsapp.js";
+import { logAudit } from "../audit.js";
 import { query } from "../db/pool.js";
 
 const router = Router();
@@ -72,6 +73,17 @@ router.post(
 					payload.data ?? {},
 				);
 			}
+			await logAudit({
+				req,
+				module: "notifications",
+				action: "send",
+				recordLabel: payload.title,
+				changes: {
+					allClients: Boolean(payload.allClients),
+					recipientCount: payload.allClients ? "all" : (payload.clientIds?.length ?? 0),
+					body: payload.body,
+				},
+			});
 			res.json({ message: "Notification sent." });
 		} catch (err) {
 			next(err);

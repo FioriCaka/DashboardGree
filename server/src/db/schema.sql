@@ -895,6 +895,25 @@ create table if not exists seasonal_dispatch_log (
   unique(message_id, season, dispatch_year, client_id)
 );
 
+-- ─── AUDIT LOGS (PER-TAB CHANGE HISTORY) ─────────────────────────────────────
+
+create table if not exists audit_logs (
+  id bigserial primary key,
+  module varchar(60) not null,
+  action varchar(30) not null,
+  record_id varchar(60),
+  record_label varchar(255),
+  user_id bigint references users(id) on delete set null,
+  user_name varchar(190),
+  user_role varchar(50),
+  changes jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_audit_logs_module_created on audit_logs(module, created_at desc);
+create index if not exists idx_audit_logs_created on audit_logs(created_at desc);
+create index if not exists idx_audit_logs_user on audit_logs(user_id);
+
 -- ─── WEB CATEGORIES & SUBCATEGORIES ──────────────────────────────────────────
 
 create table if not exists main_categories (

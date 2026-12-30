@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { resourceApi } from "../api.js";
 import { staticOptions } from "../config.js";
 import { useLang } from "../LangContext.jsx";
+import SalesOrderFormModal from "./SalesOrderFormModal.jsx";
 
 function fmtDate(val) {
 	if (!val) return "—";
@@ -26,13 +27,26 @@ function fmtMoney(val) {
 	return `${n.toLocaleString()} ALL`;
 }
 
-function InfoField({ label, value }) {
-	const display =
-		value === null || value === undefined || value === "" ? "—" : String(value);
+function getInitials(name, lastName) {
+	const parts = [name, lastName].filter(Boolean).join(" ").trim().split(/\s+/);
+	if (!parts.length || !parts[0]) return "C";
+	return parts
+		.slice(0, 2)
+		.map((p) => p[0])
+		.join("")
+		.toUpperCase();
+}
+
+function InfoField({ label, value, full = false, accent = false }) {
+	const isEmpty = value === null || value === undefined || value === "";
 	return (
-		<div className="prodTextRow">
-			<span className="prodTextLabel">{label}</span>
-			<span className="prodTextValue">{display}</span>
+		<div className={`cdField${full ? " cdFieldFull" : ""}`}>
+			<span className="cdFieldLabel">{label}</span>
+			<span
+				className={`cdFieldValue${isEmpty ? " is-empty" : ""}${accent ? " is-accent" : ""}`}
+			>
+				{isEmpty ? "—" : String(value)}
+			</span>
 		</div>
 	);
 }
@@ -71,9 +85,7 @@ const SECTION_FIELDS = {
 		{ key: "segmentTag", db: "segment_tag", label: "Segment Tag", type: "text" },
 		{ key: "followupPriority", db: "followup_priority", label: "Priority for Follow-up", options: staticOptions.followupPriority },
 	],
-	notes: [
-		{ key: "notes", db: "notes", label: "Notes", type: "textarea" },
-	],
+	notes: [{ key: "notes", db: "notes", label: "Notes", type: "textarea" }],
 	salesSummary: [
 		{ key: "purchasesCount", db: "purchases_count", label: "Purchases (#)", type: "number" },
 		{ key: "totalSpent", db: "total_spent", label: "Total Spent (ALL)", type: "number" },
@@ -160,13 +172,20 @@ function SectionEditForm({ fields, draft, setDraft, saving, onSave, onCancel, t 
 	);
 }
 
-export default function ClientDetailModal({ row, onClose, onUpdated }) {
+export default function ClientDetailModal({
+	row,
+	user,
+	lookups = {},
+	onClose,
+	onUpdated,
+}) {
 	const { t } = useLang();
-	const [tab, setTab] = useState("data"); // 'data' | 'sales' | 'maintenance' | 'service'
+	const [tab, setTab] = useState("data");
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 	const [success, setSuccess] = useState("");
 	const [editingSection, setEditingSection] = useState(null);
+	const [editingSale, setEditingSale] = useState(null);
 	const [draft, setDraft] = useState({});
 	const [saving, setSaving] = useState(false);
 	const [details, setDetails] = useState({
@@ -212,7 +231,11 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 		for (const f of fields) {
 			const raw = c[f.db];
 			initial[f.key] =
-				f.type === "date" ? toDateInput(raw) : raw === null || raw === undefined ? "" : raw;
+				f.type === "date"
+					? toDateInput(raw)
+					: raw === null || raw === undefined
+						? ""
+						: raw;
 		}
 		setDraft(initial);
 		setEditingSection(sectionKey);
@@ -250,12 +273,12 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 		setError("");
 	}
 
-	function renderSectionHeader(title, sectionKey) {
+	function renderCardHead(title, sectionKey) {
 		const isEditingThis = editingSection === sectionKey;
 		return (
-			<div className="sectionHeaderRow">
+			<div className="cdCardHead">
 				<h3>{title}</h3>
-				{!isEditingThis && (
+				{sectionKey && !isEditingThis && (
 					<button
 						type="button"
 						className="sectionEditBtn"
@@ -269,68 +292,102 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 	}
 
 	return (
+		<>
 		<div className="modalBackdrop" onClick={onClose}>
 			<div
 				className="modal clientDetailModal"
 				onClick={(e) => e.stopPropagation()}
 			>
-				<header className="clientModalHeader">
-					<div className="clientModalTitleBlock">
-						<div className="clientModalBadges">
-							{c.client_code && (
-								<span className="codeBadge">{c.client_code}</span>
-							)}
-							{c.client_type && (
-								<span className="rolePill">{c.client_type}</span>
-							)}
-							{c.client_status && (
-								<span className="clientStatusPill">{c.client_status}</span>
-							)}
+				{/* Executive Dark Navy Header */}
+				<header className="cdHeader">
+					<div className="cdHeaderLeft">
+						<div className="cdAvatar">{getInitials(c.name, c.last_name)}</div>
+						<div className="cdTitleWrap">
+							<div className="cdBadgeRow">
+								{c.client_code && (
+									<span className="cdCodeBadge">{c.client_code}</span>
+								)}
+								{c.client_type && (
+									<span className="cdTagPill">{c.client_type}</span>
+								)}
+								{c.client_status && (
+									<span className="cdStatusBadge">{c.client_status}</span>
+								)}
+								{c.followup_priority && (
+									<span
+										className={`cdPriorityBadge prio-${String(c.followup_priority).toLowerCase()}`}
+									>
+										{c.followup_priority}
+									</span>
+								)}
+							</div>
+							<h2>
+								{c.name} {c.last_name ?? ""}
+							</h2>
+							<div className="cdContactRow">
+								{c.phone_number && (
+									<a href={`tel:${c.phone_number}`}>{c.phone_number}</a>
+								)}
+								{c.email && <a href={`mailto:${c.email}`}>{c.email}</a>}
+								{(c.city || c.address) && (
+									<span>{[c.city, c.address].filter(Boolean).join(" · ")}</span>
+								)}
+							</div>
 						</div>
-						<h2>
-							{c.name} {c.last_name ?? ""}
-						</h2>
-						<p className="clientModalSubtitle">
-							{[c.phone_number, c.email, c.city || c.address]
-								.filter(Boolean)
-								.join(" · ") || "No contact info"}
-						</p>
 					</div>
-					<div className="prodTextActions">
-						<button type="button" onClick={onClose}>
-							{t("close")}
+
+					<div className="cdHeaderRight">
+						<div className="cdHeaderStat">
+							<span>Total Spent</span>
+							<strong>{fmtMoney(c.total_spent)}</strong>
+						</div>
+						<div className="cdHeaderStat">
+							<span>Purchases</span>
+							<strong>{c.purchases_count ?? salesList.length}</strong>
+						</div>
+						<button
+							type="button"
+							className="fpCloseBtn"
+							onClick={onClose}
+							title={t("close")}
+						>
+							×
 						</button>
 					</div>
 				</header>
 
-				<div className="clientTabs">
+				{/* Pill Navigation Tabs */}
+				<div className="cdTabsBar">
 					<button
 						type="button"
 						className={tab === "data" ? "active" : ""}
 						onClick={() => switchTab("data")}
 					>
-						1. All Client Data
+						<span>All Client Data</span>
 					</button>
 					<button
 						type="button"
 						className={tab === "sales" ? "active" : ""}
 						onClick={() => switchTab("sales")}
 					>
-						2. Sales ({salesList.length})
+						<span>Sales</span>
+						<span className="cdTabCount">{salesList.length}</span>
 					</button>
 					<button
 						type="button"
 						className={tab === "maintenance" ? "active" : ""}
 						onClick={() => switchTab("maintenance")}
 					>
-						3. Maintenance ({maintTotal})
+						<span>Maintenance</span>
+						<span className="cdTabCount">{maintTotal}</span>
 					</button>
 					<button
 						type="button"
 						className={tab === "service" ? "active" : ""}
 						onClick={() => switchTab("service")}
 					>
-						4. Service ({serviceTotal})
+						<span>Service</span>
+						<span className="cdTabCount">{serviceTotal}</span>
 					</button>
 				</div>
 
@@ -345,13 +402,14 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 					</p>
 				)}
 
-				<div className="clientModalBody">
+				{/* Scrollable Body on Soft Slate Canvas */}
+				<div className="cdBody">
 					{loading ? (
 						<div className="productsDetailEmpty">{t("loading")}</div>
 					) : tab === "data" ? (
-						<div className="clientSectionsStack">
-							<section className="prodTextSection">
-								{renderSectionHeader("Identity & Contact", "identity")}
+						<div className="cdStack">
+							<section className="cdCard">
+								{renderCardHead("Identity & Contact", "identity")}
 								{editingSection === "identity" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.identity}
@@ -363,7 +421,7 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 										t={t}
 									/>
 								) : (
-									<div className="prodTextGrid">
+									<div className="cdFieldGrid">
 										<InfoField label="Client ID" value={c.client_code} />
 										<InfoField label="Name" value={c.name} />
 										<InfoField label="Last Name" value={c.last_name} />
@@ -374,15 +432,15 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 										<InfoField label="Contact Person" value={c.contact_person} />
 										<InfoField label="NIPT" value={c.nipt} />
 										<InfoField label="City" value={c.city} />
-										<InfoField label="Address" value={c.address} />
 										<InfoField label="Preferred Technician" value={c.preferred_technician} />
-										<InfoField label="Loyalty Points" value={c.loyalty_points} />
+										<InfoField label="Loyalty Points" value={c.loyalty_points} accent />
+										<InfoField label="Address" value={c.address} full />
 									</div>
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								{renderSectionHeader("Purchases & Spend Summary", "spend")}
+							<section className="cdCard">
+								{renderCardHead("Purchases & Spend Summary", "spend")}
 								{editingSection === "spend" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.spend}
@@ -394,12 +452,12 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 										t={t}
 									/>
 								) : (
-									<div className="prodTextGrid">
-										<InfoField label="Purchases (#)" value={c.purchases_count} />
+									<div className="cdFieldGrid">
+										<InfoField label="Purchases (#)" value={c.purchases_count} accent />
 										<InfoField label="First Invoice Date" value={fmtDate(c.first_invoice_date)} />
 										<InfoField label="Last Invoice Date" value={fmtDate(c.last_invoice_date)} />
 										<InfoField label="Years as Client" value={c.years_as_client} />
-										<InfoField label="Total Spent" value={fmtMoney(c.total_spent)} />
+										<InfoField label="Total Spent" value={fmtMoney(c.total_spent)} accent />
 										<InfoField label="Avg Purchase" value={fmtMoney(c.avg_purchase)} />
 										<InfoField label="Largest Invoice" value={fmtMoney(c.largest_invoice)} />
 										<InfoField label="Possible Reseller / Agent" value={c.possible_reseller} />
@@ -407,8 +465,8 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								{renderSectionHeader("Systems & Classification", "systems")}
+							<section className="cdCard">
+								{renderCardHead("Systems & Classification", "systems")}
 								{editingSection === "systems" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.systems}
@@ -420,19 +478,19 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 										t={t}
 									/>
 								) : (
-									<div className="prodTextGrid">
-										<InfoField label="Products Bought" value={c.products_bought} />
-										<InfoField label="System Classes" value={c.system_classes} />
+									<div className="cdFieldGrid">
 										<InfoField label="Residential / Commercial" value={c.residential_commercial} />
 										<InfoField label="Final Use" value={c.final_use} />
-										<InfoField label="Segment Tag" value={c.segment_tag} />
 										<InfoField label="Priority for Follow-up" value={c.followup_priority} />
+										<InfoField label="Segment Tag" value={c.segment_tag} full />
+										<InfoField label="Products Bought" value={c.products_bought} full />
+										<InfoField label="System Classes" value={c.system_classes} full />
 									</div>
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								{renderSectionHeader("Notes", "notes")}
+							<section className="cdCard">
+								{renderCardHead("Notes", "notes")}
 								{editingSection === "notes" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.notes}
@@ -444,14 +502,16 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 										t={t}
 									/>
 								) : (
-									<p className="prodTextParagraph">{c.notes || "No notes yet."}</p>
+									<p className="cdNotesText">
+										{c.notes || "No notes recorded for this client yet."}
+									</p>
 								)}
 							</section>
 						</div>
 					) : tab === "sales" ? (
-						<div className="clientSectionsStack">
-							<section className="prodTextSection">
-								{renderSectionHeader("Sales Summary", "salesSummary")}
+						<div className="cdStack">
+							<section className="cdCard">
+								{renderCardHead("Sales Summary", "salesSummary")}
 								{editingSection === "salesSummary" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.salesSummary}
@@ -464,79 +524,161 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 									/>
 								) : (
 									<>
-										<div className="clientKpiStrip">
-											<div className="clientKpiCard">
+										<div className="cdKpiGrid">
+											<div className="cdKpi blue">
 												<span>Purchases (#)</span>
 												<strong>{c.purchases_count ?? salesList.length}</strong>
 											</div>
-											<div className="clientKpiCard">
+											<div className="cdKpi emerald">
 												<span>Total Spent</span>
 												<strong>{fmtMoney(c.total_spent)}</strong>
 											</div>
-											<div className="clientKpiCard">
+											<div className="cdKpi slate">
 												<span>Avg Purchase</span>
 												<strong>{fmtMoney(c.avg_purchase)}</strong>
 											</div>
-											<div className="clientKpiCard">
+											<div className="cdKpi indigo">
 												<span>Largest Invoice</span>
 												<strong>{fmtMoney(c.largest_invoice)}</strong>
 											</div>
 										</div>
 										{c.products_bought && (
-											<p className="prodTextParagraph" style={{ marginTop: 12 }}>
-												<strong>Products Bought:</strong> {c.products_bought}
-											</p>
+											<div className="cdHighlightNote">
+												<span>Products Bought</span>
+												<p>{c.products_bought}</p>
+											</div>
 										)}
 									</>
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								<h3>Recorded Sales &amp; Orders ({salesList.length})</h3>
+							<section className="cdCard">
+								<div className="cdCardHead">
+									<h3>Recorded Sales &amp; Orders ({salesList.length})</h3>
+									{user && (
+										<button
+											type="button"
+											className="primary sectionEditBtn"
+											onClick={() =>
+												setEditingSale({
+													client_id: c.id,
+													client_name: c.name,
+													client_last_name: c.last_name,
+													client_phone: c.phone_number,
+													address: c.address,
+													client_type_snapshot: c.client_type,
+													client_nipt: c.nipt,
+													property_type: c.residential_commercial,
+												})
+											}
+										>
+											+ Fletë Porosi
+										</button>
+									)}
+								</div>
 								{salesList.length === 0 ? (
-									<p className="meta">No individual sale or order records linked yet.</p>
+									<div className="cdEmptyBox">
+										No individual sale or order records linked to this client yet.
+									</div>
 								) : (
-									<div className="clientSubTableWrap">
-										<table className="clientSubTable">
-											<thead>
-												<tr>
-													<th>Date</th>
-													<th>Source</th>
-													<th>Product</th>
-													<th>Qty</th>
-													<th>Total</th>
-													<th>Payment</th>
-													<th>Status</th>
-													<th>Technician</th>
-													<th>Warranty</th>
-												</tr>
-											</thead>
-											<tbody>
-												{salesList.map((s) => (
-													<tr key={`${s.source}-${s.id}`}>
-														<td>{fmtDate(s.sold_at || s.created_at)}</td>
-														<td>{s.source === "app_order" ? `App (${s.order_number || s.id})` : s.order_source || "Sale"}</td>
-														<td>{s.product_name || "—"}</td>
-														<td>{s.quantity ?? 1}</td>
-														<td>{fmtMoney(s.total_price)}</td>
-														<td>
-															{[s.payment_method, s.payment_status].filter(Boolean).join(" / ") || "—"}
-														</td>
-														<td>{s.status_label || "—"}</td>
-														<td>{s.technician_name || "—"}</td>
-														<td>{s.warranty ? `${s.warranty} yrs` : "—"}</td>
-													</tr>
-												))}
-											</tbody>
-										</table>
+									<div className="cdSalesCards">
+										{salesList.map((s) => {
+											const productLabel =
+												Array.isArray(s.items) && s.items.length > 0
+													? s.items
+															.map((it) => `${it.quantity ?? 1}x ${it.name}`)
+															.join(", ")
+													: `${s.quantity ?? 1}x ${s.product_name || "Produkt"}`;
+											const payStatus = s.payment_status || "unpaid";
+											return (
+												<div key={`${s.source}-${s.id}`} className="cdSaleCard">
+													<div className="cdSaleCardTop">
+														<div>
+															<div className="cdSaleMetaLine">
+																<span className="cdSaleDate">
+																	{fmtDate(s.sold_at || s.created_at)}
+																</span>
+																<span className="cdSaleSourceBadge">
+																	{s.source === "app_order"
+																		? `App #${s.order_number || s.id}`
+																		: s.order_source || "Fletë Porosi"}
+																</span>
+																{s.payment_status && (
+																	<span className={`badge payment-${payStatus}`}>
+																		{payStatus === "paid"
+																			? "Paguar"
+																			: payStatus === "partial"
+																				? "Pjesërisht"
+																				: "Pa paguar"}
+																	</span>
+																)}
+															</div>
+															<strong className="cdSaleProducts">
+																{productLabel}
+															</strong>
+														</div>
+														<div className="cdSaleRight">
+															<strong className="cdSaleTotal">
+																{fmtMoney(s.total_price)}
+															</strong>
+															{s.source === "sale" && user && (
+																<button
+																	type="button"
+																	className="sectionEditBtn"
+																	onClick={() => setEditingSale(s)}
+																>
+																	{t("edit")}
+																</button>
+															)}
+														</div>
+													</div>
+													<div className="cdSaleDetailsGrid">
+														<div>
+															<span>Pagesa:</span>{" "}
+															<strong>{s.payment_method || "—"}</strong>
+														</div>
+														<div>
+															<span>Parapagesa:</span>{" "}
+															<strong>{fmtMoney(s.prepayment)}</strong>
+														</div>
+														<div>
+															<span>Montimi:</span>{" "}
+															<strong>
+																{fmtDate(s.installation_date)}
+																{s.installation_time ? ` · ${s.installation_time}` : ""}
+															</strong>
+														</div>
+														<div>
+															<span>Tekniku:</span>{" "}
+															<strong>
+																{s.technician_name || s.technician_name_custom || "—"}
+															</strong>
+														</div>
+														<div>
+															<span>Shitësi:</span>{" "}
+															<strong>{s.seller_name || "—"}</strong>
+														</div>
+														{s.fiscal_invoice_number && (
+															<div>
+																<span>Fatura:</span>{" "}
+																<strong>{s.fiscal_invoice_number}</strong>
+															</div>
+														)}
+													</div>
+													{s.notes && (
+														<p className="cdSaleNotes">{s.notes}</p>
+													)}
+												</div>
+											);
+										})}
 									</div>
 								)}
 							</section>
 						</div>
 					) : tab === "maintenance" ? (
-						<div className="clientSectionsStack">
-							<section className="prodTextSection">
-								{renderSectionHeader("Maintenance & Warranty Plan", "maintenancePlan")}
+						<div className="cdStack">
+							<section className="cdCard">
+								{renderCardHead("Maintenance & Warranty Plan", "maintenancePlan")}
 								{editingSection === "maintenancePlan" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.maintenancePlan}
@@ -549,38 +691,38 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 									/>
 								) : (
 									<>
-										<div className="clientKpiStrip" style={{ marginBottom: 14 }}>
-											<div className="clientKpiCard">
+										<div className="cdKpiGrid" style={{ marginBottom: 14 }}>
+											<div className="cdKpi emerald">
 												<span>Maintenance Contract</span>
 												<strong>{c.maintenance_contract || "No"}</strong>
 											</div>
-											<div className="clientKpiCard">
+											<div className="cdKpi blue">
 												<span>Latest Warranty End</span>
 												<strong>{fmtDate(c.latest_warranty_end)}</strong>
 											</div>
-											<div className="clientKpiCard">
+											<div className="cdKpi indigo">
 												<span>Units in Warranty</span>
 												<strong>{c.units_in_warranty ?? 0}</strong>
 											</div>
-											<div className="clientKpiCard">
+											<div className="cdKpi amber">
 												<span>Next Maintenance Due</span>
 												<strong>{fmtDate(c.next_maintenance_due)}</strong>
 											</div>
 										</div>
-										<div className="prodTextGrid">
-											<InfoField label="Next Maintenance Task" value={c.next_maintenance_task} />
+										<div className="cdFieldGrid">
 											<InfoField label="Upcoming Tasks (12m)" value={c.upcoming_tasks_12m} />
 											<InfoField label="Preferred Technician" value={c.preferred_technician} />
-											<InfoField label="System Classes" value={c.system_classes} />
+											<InfoField label="Next Maintenance Task" value={c.next_maintenance_task} full />
+											<InfoField label="System Classes" value={c.system_classes} full />
 										</div>
 									</>
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								<h3>Maintenance Requests ({maintRequests.length})</h3>
+							<section className="cdCard">
+								{renderCardHead(`Maintenance Requests (${maintRequests.length})`)}
 								{maintRequests.length === 0 ? (
-									<p className="meta">No maintenance requests recorded.</p>
+									<div className="cdEmptyBox">No maintenance requests recorded.</div>
 								) : (
 									<div className="clientSubTableWrap">
 										<table className="clientSubTable">
@@ -600,7 +742,7 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 													<tr key={m.id}>
 														<td>{fmtDate(m.created_at)}</td>
 														<td>{m.kind || "—"}</td>
-														<td>{m.product_name || "—"}</td>
+														<td><strong>{m.product_name || "—"}</strong></td>
 														<td>{m.product_location || "—"}</td>
 														<td>{fmtDate(m.preferred_date)}</td>
 														<td>{m.status || "—"}</td>
@@ -613,10 +755,10 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								<h3>Scheduled Inspections ({inspections.length})</h3>
+							<section className="cdCard">
+								{renderCardHead(`Scheduled Inspections (${inspections.length})`)}
 								{inspections.length === 0 ? (
-									<p className="meta">No inspections recorded.</p>
+									<div className="cdEmptyBox">No inspections recorded.</div>
 								) : (
 									<div className="clientSubTableWrap">
 										<table className="clientSubTable">
@@ -633,7 +775,7 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 												{inspections.map((ins) => (
 													<tr key={ins.id}>
 														<td>{fmtDate(ins.scheduled_at)}</td>
-														<td>{ins.task_title || "—"}</td>
+														<td><strong>{ins.task_title || "—"}</strong></td>
 														<td>{ins.technician_name || "—"}</td>
 														<td>{ins.status || "—"}</td>
 														<td>{ins.notes || "—"}</td>
@@ -646,9 +788,9 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 							</section>
 						</div>
 					) : (
-						<div className="clientSectionsStack">
-							<section className="prodTextSection">
-								{renderSectionHeader("Service Summary", "serviceSummary")}
+						<div className="cdStack">
+							<section className="cdCard">
+								{renderCardHead("Service Summary", "serviceSummary")}
 								{editingSection === "serviceSummary" ? (
 									<SectionEditForm
 										fields={SECTION_FIELDS.serviceSummary}
@@ -660,20 +802,20 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 										t={t}
 									/>
 								) : (
-									<div className="clientKpiStrip">
-										<div className="clientKpiCard">
+									<div className="cdKpiGrid">
+										<div className="cdKpi blue">
 											<span>Service Tickets (#)</span>
 											<strong>{c.service_tickets_count ?? tickets.length}</strong>
 										</div>
-										<div className="clientKpiCard">
-											<span>Active / Logged Tickets</span>
+										<div className="cdKpi indigo">
+											<span>Logged Tickets</span>
 											<strong>{tickets.length}</strong>
 										</div>
-										<div className="clientKpiCard">
+										<div className="cdKpi amber">
 											<span>Service Requests</span>
 											<strong>{serviceReqs.length}</strong>
 										</div>
-										<div className="clientKpiCard">
+										<div className="cdKpi slate">
 											<span>Complaints</span>
 											<strong>{complaints.length}</strong>
 										</div>
@@ -681,10 +823,10 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 								)}
 							</section>
 
-							<section className="prodTextSection">
-								<h3>Service Tickets ({tickets.length})</h3>
+							<section className="cdCard">
+								{renderCardHead(`Service Tickets (${tickets.length})`)}
 								{tickets.length === 0 ? (
-									<p className="meta">No service tickets recorded.</p>
+									<div className="cdEmptyBox">No service tickets recorded.</div>
 								) : (
 									<div className="clientSubTableWrap">
 										<table className="clientSubTable">
@@ -703,7 +845,7 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 												{tickets.map((tk) => (
 													<tr key={tk.id}>
 														<td>{fmtDate(tk.created_at)}</td>
-														<td>{tk.title}</td>
+														<td><strong>{tk.title}</strong></td>
 														<td>{tk.product_name || "—"}</td>
 														<td>{tk.technician_name || "—"}</td>
 														<td>{tk.status || "—"}</td>
@@ -718,8 +860,8 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 							</section>
 
 							{serviceReqs.length > 0 && (
-								<section className="prodTextSection">
-									<h3>App Service Requests ({serviceReqs.length})</h3>
+								<section className="cdCard">
+									{renderCardHead(`App Service Requests (${serviceReqs.length})`)}
 									<div className="clientSubTableWrap">
 										<table className="clientSubTable">
 											<thead>
@@ -736,7 +878,7 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 												{serviceReqs.map((sr) => (
 													<tr key={sr.id}>
 														<td>{fmtDate(sr.created_at)}</td>
-														<td>{sr.product_name || "—"}</td>
+														<td><strong>{sr.product_name || "—"}</strong></td>
 														<td>{sr.answers?.issue_type || "Servis"}</td>
 														<td>{sr.answers?.error_code || "—"}</td>
 														<td>{sr.status || "—"}</td>
@@ -749,10 +891,10 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 								</section>
 							)}
 
-							<section className="prodTextSection">
-								<h3>Complaints ({complaints.length})</h3>
+							<section className="cdCard">
+								{renderCardHead(`Complaints (${complaints.length})`)}
 								{complaints.length === 0 ? (
-									<p className="meta">No complaints recorded.</p>
+									<div className="cdEmptyBox">No complaints recorded.</div>
 								) : (
 									<div className="clientSubTableWrap">
 										<table className="clientSubTable">
@@ -770,7 +912,7 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 												{complaints.map((cp) => (
 													<tr key={cp.id}>
 														<td>{fmtDate(cp.created_at)}</td>
-														<td>{cp.title}</td>
+														<td><strong>{cp.title}</strong></td>
 														<td>{cp.location || "—"}</td>
 														<td>{cp.priority_label || "—"}</td>
 														<td>{cp.status_label || "—"}</td>
@@ -787,5 +929,20 @@ export default function ClientDetailModal({ row, onClose, onUpdated }) {
 				</div>
 			</div>
 		</div>
+
+		{editingSale && user && (
+			<SalesOrderFormModal
+				row={editingSale}
+				user={user}
+				lookups={lookups}
+				onClose={() => setEditingSale(null)}
+				onSaved={async () => {
+					setEditingSale(null);
+					await loadDetails();
+					if (onUpdated) onUpdated();
+				}}
+			/>
+		)}
+		</>
 	);
 }

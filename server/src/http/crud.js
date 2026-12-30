@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { query, transaction } from "../db/pool.js";
 import { HttpError, notFound } from "./errors.js";
+import { logAudit, resolveModuleFromTable } from "../audit.js";
 
 const nullableNumber = () =>
 	z.preprocess(
@@ -181,6 +182,13 @@ export function resourceRouter(config) {
 				values,
 			);
 			if (afterCreate) await afterCreate(result.rows[0], prepared, req);
+			await logAudit({
+				req,
+				module: resolveModuleFromTable(table),
+				action: "create",
+				recordId: result.rows[0]?.[id],
+				newRow: result.rows[0],
+			});
 			res.status(201).json({ data: result.rows[0] });
 		} catch (error) {
 			next(error);
@@ -204,13 +212,29 @@ export function resourceRouter(config) {
 				}
 				return val;
 			});
+			const recordKey = req.params[id] ?? req.params.id;
+			const beforeRes = await query(
+				`select * from ${table} where ${id} = $1 ${softDelete ? "and deleted_at is null" : ""}`,
+				[recordKey],
+			);
+			const oldRow = beforeRes.rows[0];
+			if (!oldRow) throw notFound();
+
 			const sets = keys.map((key, index) => `${toSnake(key)} = $${index + 1}`);
 			const result = await query(
 				`update ${table} set ${sets.join(", ")}, updated_at = now() where ${id} = $${values.length + 1} ${softDelete ? "and deleted_at is null" : ""} returning *`,
-				[...values, req.params[id] ?? req.params.id],
+				[...values, recordKey],
 			);
 			if (!result.rows[0]) throw notFound();
 			if (afterUpdate) await afterUpdate(result.rows[0], prepared, req);
+			await logAudit({
+				req,
+				module: resolveModuleFromTable(table),
+				action: "update",
+				recordId: result.rows[0]?.[id],
+				oldRow,
+				newRow: result.rows[0],
+			});
 			res.json({ data: result.rows[0] });
 		} catch (error) {
 			next(error);
@@ -228,6 +252,13 @@ export function resourceRouter(config) {
 						req.params[id] ?? req.params.id,
 					]);
 			if (!result.rows[0]) throw notFound();
+			await logAudit({
+				req,
+				module: resolveModuleFromTable(table),
+				action: "delete",
+				recordId: result.rows[0]?.[id],
+				oldRow: result.rows[0],
+			});
 			res.json({ message: "Deleted", data: result.rows[0] });
 		} catch (error) {
 			next(error);
@@ -241,6 +272,13 @@ export function resourceRouter(config) {
 				[req.params.id],
 			);
 			if (!result.rows[0]) throw notFound();
+			await logAudit({
+				req,
+				module: resolveModuleFromTable(table),
+				action: "restore",
+				recordId: result.rows[0]?.[id],
+				newRow: result.rows[0],
+			});
 			res.json({ message: "Restored", data: result.rows[0] });
 		} catch (error) {
 			next(error);

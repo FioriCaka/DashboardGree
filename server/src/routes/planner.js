@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireRoles } from "../auth.js";
 import { query } from "../db/pool.js";
 import { sendPush } from "../push.js";
+import { logAudit } from "../audit.js";
 
 const router = Router();
 router.use("/planner", requireRoles("admin", "menaxher", "shites", "teknik"));
@@ -425,6 +426,15 @@ router.post("/planner/tasks", async (req, res, next) => {
 			[task.id, req.user?.id || null, `Task created by ${req.user?.name || "System"}`]
 		);
 
+		await logAudit({
+			req,
+			module: "planner",
+			action: "create",
+			recordId: task.id,
+			recordLabel: task.title,
+			newRow: task,
+		});
+
 		res.status(201).json(task);
 	} catch (err) {
 		next(err);
@@ -543,6 +553,15 @@ router.put("/planner/tasks/:id", async (req, res, next) => {
 			}
 		}
 
+		await logAudit({
+			req,
+			module: "planner",
+			action: "update",
+			recordId: updatedTask.id,
+			recordLabel: updatedTask.title,
+			changes: payload,
+		});
+
 		res.json(updatedTask);
 	} catch (err) {
 		next(err);
@@ -553,7 +572,18 @@ router.put("/planner/tasks/:id", async (req, res, next) => {
 router.delete("/planner/tasks/:id", async (req, res, next) => {
 	try {
 		const { id } = req.params;
+		const existing = await query(`SELECT * FROM planner_tasks WHERE id = $1`, [id]);
 		await query(`DELETE FROM planner_tasks WHERE id = $1`, [id]);
+		if (existing.rows[0]) {
+			await logAudit({
+				req,
+				module: "planner",
+				action: "delete",
+				recordId: id,
+				recordLabel: existing.rows[0].title,
+				oldRow: existing.rows[0],
+			});
+		}
 		res.json({ message: "Task deleted." });
 	} catch (err) {
 		next(err);

@@ -15,6 +15,7 @@ import ResourcePage from "./views/ResourcePage.jsx";
 import ProductsTreePage from "./views/ProductsTreePage.jsx";
 import SendNotificationModal from "./views/SendNotificationModal.jsx";
 import SeasonalMessagesPage from "./views/SeasonalMessagesPage.jsx";
+import AuditLogsPage from "./views/AuditLogsPage.jsx";
 import PlannerPage from "./views/PlannerPage.jsx";
 
 function getUserInitials(user) {
@@ -191,6 +192,8 @@ function App() {
           />
         ) : active === "seasonal_messages" ? (
           <SeasonalMessagesPage />
+        ) : active === "audit_logs" ? (
+          <AuditLogsPage />
         ) : (
           <ResourcePage module={activeModule} user={user} />
         )}
